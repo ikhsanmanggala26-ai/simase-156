@@ -533,11 +533,22 @@
       return r ? `${r.name} (${r.code})` : '-';
     }
 
+    function getAssetLoanStats(a) {
+      const total = Math.max(1, Number(a.qty) || 1);
+      const borrowed = state.loans
+        .filter(l => l.assetId === a.id && l.status === 'Dipinjam')
+        .reduce((s, l) => s + (Number(l.qty) || 1), 0);
+      const avail = Math.max(0, total - borrowed);
+      return { total, borrowed, avail };
+    }
+
     function getFilteredAssets() {
       return state.assets.filter(a => {
         const q = fSearch.toLowerCase();
+        const st = getAssetLoanStats(a);
         const matchQ = !q || (a.name + a.code + a.brand + a.reg).toLowerCase().includes(q);
-        return matchQ && (!fKib || a.kib === fKib) && (!fFund || a.fund === fFund) && (!fCond || a.cond === fCond) && (!fStat || a.status === fStat);
+        const matchStat = !fStat || (fStat === 'Tersedia' ? st.avail > 0 : st.borrowed > 0);
+        return matchQ && (!fKib || a.kib === fKib) && (!fFund || a.fund === fFund) && (!fCond || a.cond === fCond) && matchStat;
       });
     }
 
@@ -602,7 +613,14 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${list.length ? list.map(a => `
+              ${list.length ? list.map(a => {
+                const st = getAssetLoanStats(a);
+                const statusHtml = st.borrowed > 0 && st.avail > 0
+                  ? `<div class="flex flex-col gap-0.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 w-fit">${st.avail} Tersedia</span><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 w-fit">${st.borrowed} Dipinjam</span></div>`
+                  : st.avail === 0
+                    ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-50 text-purple-700">Dipinjam (${st.borrowed})</span>`
+                    : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700">Tersedia (${st.avail})</span>`;
+                return `
                 <tr class="hover:bg-slate-50/70">
                   <td class="p-3">${a.photo ? `<img src="${a.photo}" onclick="previewImg('${a.photo}','${esc(a.name)}')" class="w-9 h-9 rounded-lg object-cover border cursor-pointer"/>` : '<div class="w-9 h-9 rounded-lg bg-slate-100 flex items-center justify-center text-slate-400">📦</div>'}</td>
                   <td class="p-3"><span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold text-[10px]">${esc(a.kib)}</span><div class="font-mono text-[11px] mt-0.5">${esc(a.code)}</div></td>
@@ -612,13 +630,14 @@
                   <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${a.cond==='Baik'?'bg-emerald-50 text-emerald-700':a.cond==='Kurang Baik'?'bg-amber-50 text-amber-700':'bg-rose-50 text-rose-700'}">${esc(a.cond)}</span></td>
                   <td class="p-3">${esc(roomLabel(a.roomId))}</td>
                   <td class="p-3 font-semibold whitespace-nowrap">${rp(a.price)}</td>
-                  <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${a.status==='Tersedia'?'bg-sky-50 text-sky-700':'bg-purple-50 text-purple-700'}">${esc(a.status)}</span></td>
+                  <td class="p-3">${statusHtml}</td>
                   <td class="p-3 text-right whitespace-nowrap space-x-1">
                     <button onclick="showAssetQr('${a.id}')" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold">QR</button>
                     ${canEdit() ? `<button onclick="openAssetForm('${a.id}')" class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold">Edit</button>
                     <button onclick="delAsset('${a.id}')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 font-bold">Hapus</button>` : ''}
                   </td>
-                </tr>`).join('') : `<tr><td colspan="10" class="p-8 text-center text-slate-400">Tidak ada data aset yang sesuai.</td></tr>`}
+                </tr>`;
+              }).join('') : `<tr><td colspan="10" class="p-8 text-center text-slate-400">Tidak ada data aset yang sesuai.</td></tr>`}
             </tbody>
           </table>
         </div>`;
@@ -864,21 +883,24 @@
         <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
           <table class="w-full text-left text-xs">
             <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
-              <tr><th class="p-3">No. BAST</th><th class="p-3">Peminjam (GTK)</th><th class="p-3">Aset Dipinjam</th><th class="p-3">Tanggal</th><th class="p-3">Keperluan</th><th class="p-3">Status</th><th class="p-3 text-right">Aksi</th></tr>
+              <tr>
+                <th class="p-3">No. BAST</th><th class="p-3">Peminjam (GTK)</th><th class="p-3">Aset Dipinjam</th>
+                <th class="p-3">Tgl Pinjam</th><th class="p-3">Keperluan</th><th class="p-3">Status</th><th class="p-3 text-right">Aksi</th>
+              </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
               ${state.loans.length ? state.loans.map(l => `
                 <tr class="hover:bg-slate-50/70">
-                  <td class="p-3 font-mono font-bold text-indigo-700">${esc(l.noBast)}</td>
-                  <td class="p-3"><div class="font-bold text-slate-900">${esc(l.gtkName)}</div><div class="text-[10px] text-slate-400">${esc(l.gtkRole || '')}</div></td>
-                  <td class="p-3"><div class="font-bold">${esc(l.assetName)} (${l.qty} Unit)</div><div class="font-mono text-[10px] text-slate-400">${esc(l.assetCode)}</div></td>
-                  <td class="p-3 whitespace-nowrap"><div>Pinjam: ${fmtDate(l.dateBorrow)}</div>${l.dateReturn ? `<div class="text-emerald-600">Kembali: ${fmtDate(l.dateReturn)}</div>` : ''}</td>
+                  <td class="p-3 font-mono font-bold text-indigo-700 whitespace-nowrap">${esc(l.noBast)}</td>
+                  <td class="p-3"><div class="font-bold text-slate-900">${esc(l.gtkName)}</div><div class="text-[11px] text-slate-400">${esc(l.gtkRole || '-')}</div></td>
+                  <td class="p-3"><div class="font-bold text-slate-800">${esc(l.assetName)} (${l.qty || 1} Unit)</div><div class="font-mono text-[11px] text-slate-400">${esc(l.assetCode)}</div></td>
+                  <td class="p-3 whitespace-nowrap"><div>Pinjam: ${fmtDate(l.dateBorrow)}</div>${l.dateReturn ? `<div class="text-[11px] text-emerald-600">Kembali: ${fmtDate(l.dateReturn)}</div>` : ''}</td>
                   <td class="p-3">${esc(l.purpose)}</td>
                   <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${l.status==='Dipinjam'?'bg-amber-50 text-amber-700':'bg-emerald-50 text-emerald-700'}">${esc(l.status)}</span></td>
                   <td class="p-3 text-right whitespace-nowrap space-x-1">
                     <button onclick="printBast('${l.id}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold">🖨️ BAST</button>
-                    ${canEdit() && l.status === 'Dipinjam' ? `<button onclick="returnLoan('${l.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold">Kembalikan</button>` : ''}
-                    ${canEdit() ? `<button onclick="delLoan('${l.id}')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 font-bold">Hapus</button>` : ''}
+                    ${canEdit() && l.status === 'Dipinjam' ? `<button onclick="returnLoan('${l.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 font-bold">Kembalikan</button>` : ''}
+                    ${canEdit() ? `<button onclick="delLoan('${l.id}')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 font-bold">Hapus</button>` : ''}
                   </td>
                 </tr>`).join('') : `<tr><td colspan="7" class="p-8 text-center text-slate-400">Belum ada transaksi peminjaman aset.</td></tr>`}
             </tbody>
@@ -886,9 +908,22 @@
         </div>`;
     }
 
+    function updateLoanQtyMax() {
+      const sel = document.getElementById('l_asset');
+      const qtyInp = document.getElementById('l_qty');
+      if (!sel || !qtyInp) return;
+      const opt = sel.options[sel.selectedIndex];
+      const maxAvail = Number(opt?.dataset?.avail || 1);
+      qtyInp.max = maxAvail;
+      if (Number(qtyInp.value) > maxAvail) qtyInp.value = maxAvail;
+    }
+
     function openLoanForm() {
-      const avail = state.assets.filter(a => a.status === 'Tersedia');
+      const availList = state.assets
+        .map(a => ({ a, st: getAssetLoanStats(a) }))
+        .filter(x => x.st.avail > 0);
       const noBast = `${String(state.loans.length + 1).padStart(3,'0')}/BAST-ASET/156/${new Date().getFullYear()}`;
+      const firstMax = availList[0]?.st?.avail || 1;
       openModal('Catat Peminjaman Aset & BAST', `
         <form onsubmit="saveLoan(event)" class="space-y-3">
           <div class="grid grid-cols-2 gap-2.5">
@@ -901,10 +936,10 @@
             </select></div>
           <div class="grid grid-cols-3 gap-2.5">
             <div class="col-span-2"><label class="font-bold text-slate-600">Aset Tersedia</label>
-              <select id="l_asset" required class="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200">
-                ${avail.length ? avail.map(a => `<option value="${a.id}">${esc(a.name)} (${esc(a.code)})</option>`).join('') : '<option value="">Tidak ada aset tersedia</option>'}
+              <select id="l_asset" required onchange="updateLoanQtyMax()" class="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200">
+                ${availList.length ? availList.map(({ a, st }) => `<option value="${a.id}" data-avail="${st.avail}">${esc(a.name)} (${esc(a.code)}) — Sisa: ${st.avail}/${st.total}</option>`).join('') : '<option value="">Tidak ada aset tersedia</option>'}
               </select></div>
-            <div><label class="font-bold text-slate-600">Jumlah</label><input id="l_qty" type="number" min="1" value="1" class="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200"/></div>
+            <div><label class="font-bold text-slate-600">Jumlah</label><input id="l_qty" type="number" min="1" max="${firstMax}" value="1" class="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200"/></div>
           </div>
           <div><label class="font-bold text-slate-600">Keperluan</label><input id="l_purpose" required placeholder="Contoh: Rapat Dinas / KBM / ANBK" class="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200"/></div>
           <div class="flex justify-end gap-2 pt-2">
@@ -919,33 +954,45 @@
       const g = state.gtk.find(x => x.id === document.getElementById('l_gtk').value);
       const a = state.assets.find(x => x.id === document.getElementById('l_asset').value);
       if (!g || !a) return toast('Pilih GTK dan Aset yang valid.');
+      const st = getAssetLoanStats(a);
+      const qty = Math.max(1, Number(document.getElementById('l_qty').value) || 1);
+      if (qty > st.avail) return toast(`Jumlah melebihi unit tersedia (${st.avail} unit).`);
       const obj = {
         id: uid(), noBast: document.getElementById('l_no').value.trim(),
         gtkId: g.id, gtkName: g.name, gtkNip: g.nip, gtkRole: g.role,
         assetId: a.id, assetName: a.name, assetCode: a.code,
-        qty: Math.max(1, Number(document.getElementById('l_qty').value) || 1),
+        qty,
         dateBorrow: document.getElementById('l_date').value, dateReturn: '',
         purpose: document.getElementById('l_purpose').value.trim(), status: 'Dipinjam'
       };
-      a.status = 'Dipinjam';
       state.loans.unshift(obj);
-      addLog('PINJAM', 'PINJAM ASET', `${g.name} meminjam ${a.name} (${obj.noBast})`);
-      saveState(); closeModal(); render(); toast('Peminjaman & BAST dicatat.');
+      const afterSt = getAssetLoanStats(a);
+      a.status = afterSt.avail === 0 ? 'Dipinjam' : 'Tersedia';
+      addLog('PINJAM', 'PINJAM ASET', `${g.name} meminjam ${qty} unit ${a.name} (${obj.noBast})`);
+      saveState(); closeModal(); render(); toast(`Peminjaman dicatat (${afterSt.avail} tersedia, ${afterSt.borrowed} dipinjam).`);
     }
 
     function returnLoan(id) {
       const l = state.loans.find(x => x.id === id); if (!l) return;
       l.status = 'Dikembalikan'; l.dateReturn = todayIso();
-      const a = state.assets.find(x => x.id === l.assetId); if (a) a.status = 'Tersedia';
-      addLog('PINJAM', 'KEMBALI ASET', `${l.assetName} dikembalikan oleh ${l.gtkName}`);
+      const a = state.assets.find(x => x.id === l.assetId);
+      if (a) {
+        const st = getAssetLoanStats(a);
+        a.status = st.avail === 0 ? 'Dipinjam' : 'Tersedia';
+      }
+      addLog('PINJAM', 'KEMBALI ASET', `${l.assetName} (${l.qty || 1} unit) dikembalikan oleh ${l.gtkName}`);
       saveState(); render(); toast('Aset telah dikembalikan.');
     }
 
     function delLoan(id) {
       const l = state.loans.find(x => x.id === id);
       if (!l || !confirm(`Hapus riwayat BAST "${l.noBast}"?`)) return;
-      if (l.status === 'Dipinjam') { const a = state.assets.find(x => x.id === l.assetId); if (a) a.status = 'Tersedia'; }
       state.loans = state.loans.filter(x => x.id !== id);
+      const a = state.assets.find(x => x.id === l.assetId);
+      if (a) {
+        const st = getAssetLoanStats(a);
+        a.status = st.avail === 0 ? 'Dipinjam' : 'Tersedia';
+      }
       saveState(); render(); toast('Riwayat peminjaman dihapus.');
     }
 
@@ -1472,6 +1519,121 @@
     function doPrint(html) {
       document.getElementById('printArea').innerHTML = html;
       setTimeout(() => window.print(), 150);
+    }
+
+    function printKir(roomId = '') {
+      const rooms = roomId ? state.rooms.filter(r => r.id === roomId) : state.rooms;
+      if (!rooms.length) return toast('Data ruangan KIR kosong.');
+      const o = state.settings.officials;
+      const pages = rooms.map((r, idx) => {
+        const items = state.assets.filter(a => a.roomId === r.id);
+        return `<div class="${idx < rooms.length - 1 ? 'page-break' : ''}">
+          ${kopHtml()}
+          <h3 style="text-align:center;font-weight:800;font-size:13px;margin-bottom:4px;">KARTU INVENTARIS RUANGAN (KIR)</h3>
+          <table style="font-size:10px;margin-bottom:8px;">
+            <tr><td style="width:130px;">Kode / Nama Ruangan</td><td>: <b>${esc(r.code)} — ${esc(r.name)}</b> (${esc(r.floor)})</td></tr>
+            <tr><td>Penanggung Jawab</td><td>: ${esc(r.pj || '-')}</td></tr>
+          </table>
+          <table style="width:100%;border-collapse:collapse;font-size:10px;">
+            <thead><tr style="background:#f1f5f9;">
+              <th style="padding:4px;border:1px solid #000;">No</th><th style="padding:4px;border:1px solid #000;">Kode Barang / Reg</th>
+              <th style="padding:4px;border:1px solid #000;">Nama Barang / Merek</th><th style="padding:4px;border:1px solid #000;">Tahun</th>
+              <th style="padding:4px;border:1px solid #000;">Qty</th><th style="padding:4px;border:1px solid #000;">Kondisi</th>
+            </tr></thead>
+            <tbody>${items.length ? items.map((a, i) => `<tr>
+              <td style="padding:4px;border:1px solid #000;text-align:center;">${i + 1}</td>
+              <td style="padding:4px;border:1px solid #000;">${esc(a.code)} / ${esc(a.reg)}</td>
+              <td style="padding:4px;border:1px solid #000;">${esc(a.name)} (${esc(a.brand || '-')})</td>
+              <td style="padding:4px;border:1px solid #000;text-align:center;">${esc(a.year || '-')}</td>
+              <td style="padding:4px;border:1px solid #000;text-align:center;">${a.qty}</td>
+              <td style="padding:4px;border:1px solid #000;text-align:center;">${esc(a.cond)}</td>
+            </tr>`).join('') : `<tr><td colspan="6" style="padding:8px;border:1px solid #000;text-align:center;">Belum ada aset tercatat di ruangan ini.</td></tr>`}</tbody>
+          </table>
+          <div style="display:flex;justify-content:space-between;margin-top:24px;font-size:10px;text-align:center;">
+            <div style="width:32%;">Mengetahui,<br/>Kepala Sekolah<br/><br/><br/><br/><b><u>${esc(o.kepsek)}</u></b><br/>NIP. ${esc(o.kepsekNip)}</div>
+            <div style="width:32%;">Pengurus Barang<br/><br/><br/><br/><br/><b><u>${esc(o.pengurus)}</u></b><br/>NIP. ${esc(o.pengurusNip)}</div>
+            <div style="width:32%;">${esc(o.kota)}, ${fmtDate(todayIso())}<br/>Penanggung Jawab Ruangan<br/><br/><br/><br/><b><u>${esc(r.pj || '........................')}</u></b></div>
+          </div>
+        </div>`;
+      });
+      doPrint(pages.join(''));
+    }
+
+    function printBast(loanId) {
+      const l = state.loans.find(x => x.id === loanId);
+      if (!l) return toast('Data BAST tidak ditemukan.');
+      const o = state.settings.officials;
+      const assetObj = state.assets.find(a => a.id === l.assetId);
+      doPrint(`${kopHtml()}
+        <div style="text-align:center;margin-bottom:12px;">
+          <div style="font-weight:800;font-size:13px;text-decoration:underline;">BERITA ACARA SERAH TERIMA PEMINJAMAN ASET</div>
+          <div style="font-size:11px;margin-top:2px;">Nomor: <b>${esc(l.noBast)}</b></div>
+        </div>
+        <p style="font-size:11px;line-height:1.5;margin-bottom:10px;">
+          Pada hari ini, tanggal <b>${fmtDate(l.dateBorrow)}</b>, bertempat di <b>${esc(state.settings.schoolName)}</b>, kami yang bertanda tangan di bawah ini:
+        </p>
+        <table style="font-size:11px;line-height:1.45;margin-bottom:10px;width:100%;">
+          <tr><td style="width:24px;vertical-align:top;">1.</td><td style="width:130px;">Nama</td><td>: <b>${esc(o.pengurus)}</b></td></tr>
+          <tr><td></td><td>NIP</td><td>: ${esc(o.pengurusNip || '-')}</td></tr>
+          <tr><td></td><td>Jabatan</td><td>: Pengurus Barang Pembantu (Selanjutnya disebut <b>PIHAK PERTAMA</b>)</td></tr>
+          <tr><td style="padding-top:6px;vertical-align:top;">2.</td><td style="padding-top:6px;">Nama</td><td style="padding-top:6px;">: <b>${esc(l.gtkName)}</b></td></tr>
+          <tr><td></td><td>NIP / NIKKI</td><td>: ${esc(l.gtkNip || '-')}</td></tr>
+          <tr><td></td><td>Jabatan / Tugas</td><td>: ${esc(l.gtkRole || '-')} (Selanjutnya disebut <b>PIHAK KEDUA</b>)</td></tr>
+        </table>
+        <p style="font-size:11px;line-height:1.5;margin-bottom:8px;">
+          <b>PIHAK PERTAMA</b> menyerahkan barang inventaris sekolah kepada <b>PIHAK KEDUA</b> untuk dipinjam dan dipergunakan sebagaimana mestinya dengan rincian berikut:
+        </p>
+        <table style="width:100%;border-collapse:collapse;font-size:10.5px;margin-bottom:10px;">
+          <thead><tr style="background:#f1f5f9;">
+            <th style="padding:5px;border:1px solid #000;width:32px;">No</th>
+            <th style="padding:5px;border:1px solid #000;">Kode Barang</th>
+            <th style="padding:5px;border:1px solid #000;">Nama Aset / Merek</th>
+            <th style="padding:5px;border:1px solid #000;width:65px;">Jumlah</th>
+            <th style="padding:5px;border:1px solid #000;">Keperluan</th>
+            <th style="padding:5px;border:1px solid #000;width:95px;">Status</th>
+          </tr></thead>
+          <tbody><tr>
+            <td style="padding:5px;border:1px solid #000;text-align:center;">1</td>
+            <td style="padding:5px;border:1px solid #000;font-family:monospace;">${esc(l.assetCode)}</td>
+            <td style="padding:5px;border:1px solid #000;"><b>${esc(l.assetName)}</b>${assetObj?.brand ? ` (${esc(assetObj.brand)})` : ''}</td>
+            <td style="padding:5px;border:1px solid #000;text-align:center;"><b>${l.qty || 1} Unit</b></td>
+            <td style="padding:5px;border:1px solid #000;">${esc(l.purpose)}</td>
+            <td style="padding:5px;border:1px solid #000;text-align:center;">${esc(l.status)}${l.dateReturn ? `<br/><span style="font-size:9px;">(${fmtDate(l.dateReturn)})</span>` : ''}</td>
+          </tr></tbody>
+        </table>
+        <p style="font-size:10.5px;line-height:1.5;margin-bottom:16px;">
+          <b>PIHAK KEDUA</b> bertanggung jawab penuh atas keamanan, keutuhan, dan pemeliharaan barang tersebut selama masa peminjaman serta wajib mengembalikannya kepada <b>PIHAK PERTAMA</b> setelah keperluan selesai.
+        </p>
+        <div style="display:flex;justify-content:space-between;font-size:11px;text-align:center;margin-top:16px;">
+          <div style="width:42%;">PIHAK KEDUA (Peminjam),<br/><br/><br/><br/><b><u>${esc(l.gtkName)}</u></b><br/>NIP/NIKKI. ${esc(l.gtkNip || '-')}</div>
+          <div style="width:42%;">${esc(o.kota)}, ${fmtDate(l.dateBorrow)}<br/>PIHAK PERTAMA (Pengurus Barang),<br/><br/><br/><br/><b><u>${esc(o.pengurus)}</u></b><br/>NIP. ${esc(o.pengurusNip || '-')}</div>
+        </div>
+        <div style="text-align:center;font-size:11px;margin-top:20px;">
+          Mengetahui,<br/>Kepala ${esc(state.settings.schoolName)}<br/><br/><br/><br/><b><u>${esc(o.kepsek)}</u></b><br/>NIP. ${esc(o.kepsekNip || '-')}
+        </div>`);
+    }
+
+    function printLoanRecap() {
+      if (!state.loans.length) return toast('Belum ada data peminjaman untuk dicetak.');
+      doPrint(`${kopHtml()}<h3 style="text-align:center;font-weight:800;font-size:13px;margin-bottom:10px;">REKAPITULASI PEMINJAMAN &amp; PENGEMBALIAN ASET</h3>
+        <table style="width:100%;border-collapse:collapse;font-size:10px;">
+          <thead><tr style="background:#f1f5f9;">
+            <th style="padding:4px;border:1px solid #000;">No</th><th style="padding:4px;border:1px solid #000;">No. BAST</th>
+            <th style="padding:4px;border:1px solid #000;">Peminjam (GTK)</th><th style="padding:4px;border:1px solid #000;">Nama Aset</th>
+            <th style="padding:4px;border:1px solid #000;">Qty</th><th style="padding:4px;border:1px solid #000;">Tgl Pinjam</th>
+            <th style="padding:4px;border:1px solid #000;">Tgl Kembali</th><th style="padding:4px;border:1px solid #000;">Status</th>
+          </tr></thead>
+          <tbody>${state.loans.map((l, i) => `<tr>
+            <td style="padding:4px;border:1px solid #000;text-align:center;">${i + 1}</td>
+            <td style="padding:4px;border:1px solid #000;">${esc(l.noBast)}</td>
+            <td style="padding:4px;border:1px solid #000;">${esc(l.gtkName)}</td>
+            <td style="padding:4px;border:1px solid #000;">${esc(l.assetName)}</td>
+            <td style="padding:4px;border:1px solid #000;text-align:center;">${l.qty || 1}</td>
+            <td style="padding:4px;border:1px solid #000;">${fmtDate(l.dateBorrow)}</td>
+            <td style="padding:4px;border:1px solid #000;">${l.dateReturn ? fmtDate(l.dateReturn) : '-'}</td>
+            <td style="padding:4px;border:1px solid #000;text-align:center;">${esc(l.status)}</td>
+          </tr>`).join('')}</tbody>
+        </table>${ttdHtml()}`);
     }
 
     function printAssetReport() {
