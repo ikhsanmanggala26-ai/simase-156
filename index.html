@@ -187,7 +187,7 @@
     // =========================================================================
     // KONFIGURASI CLOUD GAS OTOMATIS (TEMPEL URL WEB APP GAS DI SINI)
     // =========================================================================
-    const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbwOcAcol7cbnLZ236e7TWQa1rSBZpoeO4edurtzyYbcnxETg7iUYMZI7XsPMIWvNUsfPg/exec';       // Contoh: 'https://script.google.com/macros/s/AKfycb.../exec'
+    const DEFAULT_GAS_URL = '';       // Contoh: 'https://script.google.com/macros/s/AKfycb.../exec'
     const AUTO_PULL_ON_START = true;  // Otomatis tarik data terbaru saat dibuka di perangkat lain
 
     const STORAGE_KEY = 'SIMASE_156_LITE_V2';
@@ -533,12 +533,16 @@
       return r ? `${r.name} (${r.code})` : '-';
     }
 
-    function renderAset(el) {
-      const list = state.assets.filter(a => {
+    function getFilteredAssets() {
+      return state.assets.filter(a => {
         const q = fSearch.toLowerCase();
         const matchQ = !q || (a.name + a.code + a.brand + a.reg).toLowerCase().includes(q);
         return matchQ && (!fKib || a.kib === fKib) && (!fFund || a.fund === fFund) && (!fCond || a.cond === fCond) && (!fStat || a.status === fStat);
       });
+    }
+
+    function renderAset(el) {
+      const list = getFilteredAssets();
       const totalQty = state.assets.reduce((s, a) => s + Number(a.qty || 0), 0);
       const totalVal = state.assets.reduce((s, a) => s + Number(a.qty || 0) * Number(a.price || 0), 0);
       const goodQty = state.assets.filter(a => a.cond === 'Baik').reduce((s, a) => s + Number(a.qty || 0), 0);
@@ -556,6 +560,7 @@
             <button onclick="exportExcel('aset')" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold">Excel ⬇</button>
             ${canEdit() ? `<button onclick="triggerImport('aset')" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold">Import ⬆</button>` : ''}
             <button onclick="printAssetReport()" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold">🖨️ Cetak A4</button>
+            <button onclick="printFilteredAssets()" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold">🖨️ Cetak Filter</button>
             ${canEdit() ? `<button onclick="openAssetForm()" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm">+ Aset Baru</button>` : ''}
           </div>
         </div>
@@ -1486,51 +1491,40 @@
         </table>${ttdHtml()}`);
     }
 
-    function printKir(roomId = '') {
-      const rooms = roomId ? state.rooms.filter(r => r.id === roomId) : state.rooms;
-      doPrint(rooms.map((r, idx) => {
-        const items = state.assets.filter(a => a.roomId === r.id);
-        return `<div class="${idx < rooms.length - 1 ? 'page-break' : ''}">
-          ${kopHtml()}<h3 style="text-align:center;font-weight:800;font-size:13px;">KARTU INVENTARIS RUANGAN (KIR)</h3>
-          <p style="font-size:11px;margin:6px 0 10px;">Ruangan: <b>${esc(r.name)} (${esc(r.code)})</b> • Lantai: ${esc(r.floor)} • Penanggung Jawab: <b>${esc(r.pj)}</b></p>
-          <table style="width:100%;border-collapse:collapse;font-size:10px;">
-            <thead><tr style="background:#f1f5f9;">
-              <th style="padding:4px;border:1px solid #000;">No</th><th style="padding:4px;border:1px solid #000;">Kode Barang</th><th style="padding:4px;border:1px solid #000;">Nama Barang / Merek</th>
-              <th style="padding:4px;border:1px solid #000;">Tahun</th><th style="padding:4px;border:1px solid #000;">Qty</th><th style="padding:4px;border:1px solid #000;">Kondisi</th>
-            </tr></thead>
-            <tbody>${items.length ? items.map((a,i) => `<tr>
-              <td style="padding:4px;border:1px solid #000;text-align:center;">${i+1}</td><td style="padding:4px;border:1px solid #000;">${esc(a.code)}</td>
-              <td style="padding:4px;border:1px solid #000;">${esc(a.name)} (${esc(a.brand||'-')})</td><td style="padding:4px;border:1px solid #000;text-align:center;">${esc(a.year)}</td>
-              <td style="padding:4px;border:1px solid #000;text-align:center;">${a.qty}</td><td style="padding:4px;border:1px solid #000;text-align:center;">${esc(a.cond)}</td>
-            </tr>`).join('') : `<tr><td colspan="6" style="padding:10px;border:1px solid #000;text-align:center;">Belum ada aset di ruangan ini.</td></tr>`}</tbody>
-          </table>${ttdHtml()}</div>`;
-      }).join(''));
-    }
+    function printFilteredAssets() {
+      const items = getFilteredAssets();
+      if (!items.length) return toast('Tidak ada data aset sesuai filter untuk dicetak.');
+      const filters = [];
+      if (fKib) filters.push(`Golongan: ${esc(fKib)}`);
+      if (fFund) filters.push(`Sumber Dana: ${esc(fFund)}`);
+      if (fCond) filters.push(`Kondisi: ${esc(fCond)}`);
+      if (fStat) filters.push(`Status: ${esc(fStat)}`);
+      if (fSearch.trim()) filters.push(`Kata Kunci: "${esc(fSearch.trim())}"`);
+      const filterInfo = filters.length ? filters.join(' • ') : 'Semua Data Aset (Tanpa Filter)';
+      const sumQty = items.reduce((s, a) => s + Number(a.qty || 0), 0);
+      const sumVal = items.reduce((s, a) => s + Number(a.qty || 0) * Number(a.price || 0), 0);
 
-    function printBast(loanId) {
-      const l = state.loans.find(x => x.id === loanId); if (!l) return;
-      const o = state.settings.officials;
-      doPrint(`${kopHtml()}<h3 style="text-align:center;font-weight:800;font-size:13px;text-decoration:underline;">BERITA ACARA SERAH TERIMA PEMINJAMAN ASET</h3>
-        <p style="text-align:center;font-size:11px;margin-bottom:14px;">Nomor: ${esc(l.noBast)}</p>
-        <p style="font-size:11px;line-height:1.6;">Pada tanggal <b>${fmtDate(l.dateBorrow)}</b>, Pengurus Barang ${esc(state.settings.schoolName)} menyerahkan peminjaman barang inventaris kepada:</p>
-        <table style="font-size:11px;margin:8px 0 12px;">
-          <tr><td style="width:130px;">Nama Peminjam</td><td>: <b>${esc(l.gtkName)}</b></td></tr>
-          <tr><td>NIP / Jabatan</td><td>: ${esc(l.gtkNip || '-')} / ${esc(l.gtkRole || '-')}</td></tr>
-          <tr><td>Barang Dipinjam</td><td>: <b>${esc(l.assetName)}</b> (${esc(l.assetCode)}) — ${l.qty} Unit</td></tr>
-          <tr><td>Keperluan</td><td>: ${esc(l.purpose)}</td></tr>
-          <tr><td>Status</td><td>: ${esc(l.status)} ${l.dateReturn ? '(Kembali: ' + fmtDate(l.dateReturn) + ')' : ''}</td></tr>
-        </table>
-        <div style="display:flex;justify-content:space-between;margin-top:32px;font-size:11px;text-align:center;">
-          <div style="width:42%;">Pihak Pertama (Pengurus Barang)<br/><br/><br/><br/><b><u>${esc(o.pengurus)}</u></b><br/>NIP. ${esc(o.pengurusNip)}</div>
-          <div style="width:42%;">Pihak Kedua (Peminjam)<br/><br/><br/><br/><b><u>${esc(l.gtkName)}</u></b><br/>NIP. ${esc(l.gtkNip || '-')}</div>
-        </div>`);
-    }
-
-    function printLoanRecap() {
-      doPrint(`${kopHtml()}<h3 style="text-align:center;font-weight:800;font-size:13px;margin-bottom:10px;">REKAPITULASI PEMINJAMAN ASET SEKOLAH</h3>
-        <table style="width:100%;border-collapse:collapse;font-size:10px;">
-          <thead><tr style="background:#f1f5f9;"><th style="padding:4px;border:1px solid #000;">No. BAST</th><th style="padding:4px;border:1px solid #000;">Peminjam</th><th style="padding:4px;border:1px solid #000;">Aset</th><th style="padding:4px;border:1px solid #000;">Tgl Pinjam</th><th style="padding:4px;border:1px solid #000;">Status</th></tr></thead>
-          <tbody>${state.loans.map(l => `<tr><td style="padding:4px;border:1px solid #000;">${esc(l.noBast)}</td><td style="padding:4px;border:1px solid #000;">${esc(l.gtkName)}</td><td style="padding:4px;border:1px solid #000;">${esc(l.assetName)} (${l.qty})</td><td style="padding:4px;border:1px solid #000;">${fmtDate(l.dateBorrow)}</td><td style="padding:4px;border:1px solid #000;">${esc(l.status)}</td></tr>`).join('')}</tbody>
+      doPrint(`${kopHtml()}<h3 style="text-align:center;font-weight:800;font-size:13px;margin-bottom:4px;">LAPORAN INVENTARIS ASET TETAP (BERDASARKAN FILTER)</h3>
+        <p style="text-align:center;font-size:10px;margin:0 0 10px;">Filter Aktif: <b>${filterInfo}</b> (${items.length} Register • ${sumQty} Unit)</p>
+        <table style="width:100%;border-collapse:collapse;font-size:10px;" border="1">
+          <thead><tr style="background:#f1f5f9;">
+            <th style="padding:4px;border:1px solid #000;">No</th><th style="padding:4px;border:1px solid #000;">KIB</th><th style="padding:4px;border:1px solid #000;">Kode &amp; Reg</th>
+            <th style="padding:4px;border:1px solid #000;">Nama Aset / Merek</th><th style="padding:4px;border:1px solid #000;">Sumber</th><th style="padding:4px;border:1px solid #000;">Qty</th>
+            <th style="padding:4px;border:1px solid #000;">Kondisi</th><th style="padding:4px;border:1px solid #000;">Lokasi</th><th style="padding:4px;border:1px solid #000;">Harga</th>
+          </tr></thead>
+          <tbody>${items.map((a,i) => `<tr>
+            <td style="padding:4px;border:1px solid #000;text-align:center;">${i+1}</td><td style="padding:4px;border:1px solid #000;">${esc(a.kib)}</td>
+            <td style="padding:4px;border:1px solid #000;">${esc(a.code)} / ${esc(a.reg)}</td><td style="padding:4px;border:1px solid #000;">${esc(a.name)} (${esc(a.brand||'-')})</td>
+            <td style="padding:4px;border:1px solid #000;text-align:center;">${esc(a.fund)}</td><td style="padding:4px;border:1px solid #000;text-align:center;">${a.qty}</td>
+            <td style="padding:4px;border:1px solid #000;">${esc(a.cond)}</td><td style="padding:4px;border:1px solid #000;">${esc(roomLabel(a.roomId))}</td>
+            <td style="padding:4px;border:1px solid #000;text-align:right;">${rp(a.price)}</td>
+          </tr>`).join('')}
+          <tr style="background:#f8fafc;font-weight:700;">
+            <td colspan="5" style="padding:4px;border:1px solid #000;text-align:right;">TOTAL TERFILTER</td>
+            <td style="padding:4px;border:1px solid #000;text-align:center;">${sumQty}</td>
+            <td colspan="2" style="padding:4px;border:1px solid #000;"></td>
+            <td style="padding:4px;border:1px solid #000;text-align:right;">${rp(sumVal)}</td>
+          </tr></tbody>
         </table>${ttdHtml()}`);
     }
 
