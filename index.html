@@ -181,7 +181,7 @@
   <div id="printArea" class="print-only"></div>
 
   <!-- 5. TOAST NOTIFIKASI -->
-  <div id="toast" class="no-print fixed bottom-5 right-5 z-50 hidden px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold shadow-lg"></div>
+  <div id="toast" class="no-print fixed bottom-5 right-5 z-50 hidden px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold shadow-lg max-w-sm"></div>
 
   <script>
     // =========================================================================
@@ -247,7 +247,7 @@
       el.textContent = msg;
       el.classList.remove('hidden');
       clearTimeout(el._t);
-      el._t = setTimeout(() => el.classList.add('hidden'), 2600);
+      el._t = setTimeout(() => el.classList.add('hidden'), 3400);
     }
 
     function compressImage(file, maxW = 480) {
@@ -378,7 +378,7 @@
       const el = document.getElementById('syncIndicator');
       if (!el) return;
       if (!navigator.onLine) { el.textContent = 'Offline (Lokal)'; el.className = 'font-semibold text-amber-600'; return; }
-      if (gasStatus) { el.textContent = gasStatus; el.className = 'font-semibold text-indigo-600'; return; }
+      if (gasStatus) { el.textContent = gasStatus; el.className = gasStatus.includes('Gagal') ? 'font-semibold text-rose-600' : 'font-semibold text-indigo-600'; return; }
       if (state?.settings?.gasUrl) { el.textContent = 'Cloud GAS: Terhubung'; el.className = 'font-semibold text-emerald-600'; }
       else { el.textContent = 'Penyimpanan Lokal'; el.className = 'font-semibold text-slate-500'; }
     }
@@ -424,7 +424,6 @@
       const pass = document.getElementById('loginPass').value.trim();
       const hash = sha256(pass);
 
-      // Auto-repair akun bawaan jika hash lama rusak di cache
       const defMap = { 'admin@smpn156.sch.id': sha256('Admin156#Pro'), 'operator@smpn156.sch.id': sha256('Op156#Aset') };
       state.accounts.forEach(a => {
         if (defMap[a.email.toLowerCase()] && !a.passHash) a.passHash = defMap[a.email.toLowerCase()];
@@ -1639,22 +1638,64 @@
           <div><label class="font-bold text-slate-600">URL Web App GAS</label>
             <input id="gas_url" value="${esc(s.gasUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200"/></div>
           <div><label class="font-bold text-slate-600">ID Folder Google Drive (Opsional)</label>
-            <input id="gas_drive" value="${esc(s.driveFolderId || '')}" placeholder="ID Folder Drive untuk arsip foto/BAST" class="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200"/></div>
+            <input id="gas_drive" value="${esc(s.driveFolderId || '')}" placeholder="Kosongkan untuk Root Google Drive" class="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200"/></div>
           <label class="flex items-center gap-2 font-semibold text-slate-700">
             <input id="gas_auto" type="checkbox" ${s.autoSync ? 'checked' : ''} class="rounded"/> Aktifkan Auto-Sync Otomatis ke Cloud GAS
           </label>
-          <div class="flex flex-wrap gap-2 pt-2">
+          <div id="gasDiagMsg" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold"></div>
+          <div class="flex flex-wrap gap-2 pt-1">
             <button onclick="saveGasSettings()" class="px-3.5 py-2 rounded-xl bg-slate-900 text-white font-bold">Simpan URL</button>
             <button onclick="gasSync('push')" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white font-bold">⬆ Push ke Cloud</button>
             <button onclick="gasSync('pull')" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold">⬇ Pull dari Cloud</button>
           </div>
+          <div class="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+            <span class="text-[11px] text-slate-500">Pastikan Web App GAS di-deploy dengan akses <b>Siapa saja (Anyone)</b>.</span>
+            <button type="button" onclick="copyGasTemplate()" class="px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 font-bold whitespace-nowrap">📋 Salin Kode Code.gs</button>
+          </div>
         </div>`);
+    }
+
+    function copyGasTemplate() {
+      const code = `// TEMPEL KODE INI DI GOOGLE APPS SCRIPT (Code.gs) -> DEPLOY -> WEB APP -> AKSES: SIAPA SAJA (ANYONE)
+const FILE_NAME = 'SIMASE_156_DB.json';
+
+function getDbFile(folderId) {
+  const folder = folderId ? DriveApp.getFolderById(folderId) : DriveApp.getRootFolder();
+  const files = folder.getFilesByName(FILE_NAME);
+  return files.hasNext() ? files.next() : folder.createFile(FILE_NAME, '{}', MimeType.PLAIN_TEXT);
+}
+
+function doGet(e) {
+  try {
+    const folderId = (e && e.parameter && e.parameter.folderId) || '';
+    const file = getDbFile(folderId);
+    const content = file.getBlob().getDataAsString() || '{}';
+    return ContentService.createTextOutput(content).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function doPost(e) {
+  try {
+    const body = JSON.parse(e.postData.contents);
+    const file = getDbFile(body.driveFolderId || '');
+    file.setContent(JSON.stringify(body.data));
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, updated: new Date().toISOString() })).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message })).setMimeType(ContentService.MimeType.JSON);
+  }
+}`;
+      navigator.clipboard.writeText(code).then(() => toast('Kode Code.gs disalin! Tempel di Apps Script lalu Deploy ulang.')).catch(() => {
+        openModal('Kode Google Apps Script (Code.gs)', `<textarea rows="14" class="w-full p-2.5 font-mono text-[11px] border rounded-xl bg-slate-50">${esc(code)}</textarea>`);
+      });
     }
 
     function saveGasSettings() {
       state.settings.gasUrl = document.getElementById('gas_url').value.trim();
       state.settings.driveFolderId = document.getElementById('gas_drive').value.trim();
       state.settings.autoSync = document.getElementById('gas_auto').checked;
+      gasStatus = '';
       saveState(true); updateSyncBadge(); toast('Konfigurasi Cloud GAS disimpan.');
     }
 
@@ -1663,21 +1704,64 @@
       if (!url) return !silent && toast('Masukkan URL Web App GAS terlebih dahulu.');
       gasStatus = mode === 'push' ? 'Mengunggah...' : 'Mengunduh...';
       updateSyncBadge();
+      const diagEl = document.getElementById('gasDiagMsg');
+      if (diagEl) { diagEl.classList.add('hidden'); diagEl.textContent = ''; }
+
       try {
         if (mode === 'push') {
-          await fetch(url, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action: 'save', driveFolderId: state.settings.driveFolderId, data: state }) });
+          const payload = JSON.stringify({ action: 'save', driveFolderId: state.settings.driveFolderId, data: state });
+          const res = await fetch(url, {
+            method: 'POST',
+            redirect: 'follow',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: payload
+          });
+          const txt = await res.text();
+          let json = null;
+          try { json = JSON.parse(txt); } catch (_) {}
+          if (json && json.ok === false) throw new Error(json.error || 'GAS menolak penyimpanan data.');
+          if (txt.includes('accounts.google.com') || txt.includes('ServiceLogin')) {
+            throw new Error('Akses GAS ditolak. Ubah izin Deploy Web App menjadi "Siapa saja" (Anyone).');
+          }
           gasStatus = 'Tersinkron (' + new Date().toLocaleTimeString('id-ID', { hour:'2-digit', minute:'2-digit' }) + ')';
-          if (!silent) toast('Data dikirim ke Cloud GAS.');
+          if (!silent) toast('Data berhasil dikirim ke Cloud GAS.');
         } else {
-          const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'action=load');
-          const d = await res.json();
-          if (d && d.assets) { state = d; saveState(true); applyTopLogo(); if (user) render(); }
-          gasStatus = 'Cloud GAS: Terhubung';
-          if (!silent) toast('Data terbaru berhasil ditarik dari Cloud.');
+          const sep = url.includes('?') ? '&' : '?';
+          const qUrl = `${url}${sep}action=load&folderId=${encodeURIComponent(state.settings.driveFolderId || '')}`;
+          const res = await fetch(qUrl, { redirect: 'follow' });
+          const txt = await res.text();
+          if (txt.includes('accounts.google.com') || txt.includes('ServiceLogin')) {
+            throw new Error('Akses GAS ditolak. Ubah izin Deploy Web App menjadi "Siapa saja" (Anyone).');
+          }
+          let raw;
+          try { raw = JSON.parse(txt); } catch (_) {
+            throw new Error('Respon GAS bukan JSON. Pastikan fungsi doGet ada di Code.gs & sudah Deploy versi baru.');
+          }
+          if (raw && raw.ok === false) throw new Error(raw.error || 'Terjadi kesalahan pada script GAS.');
+          const d = raw?.data?.assets ? raw.data : (raw?.payload?.assets ? raw.payload : raw);
+          if (d && Array.isArray(d.assets)) {
+            const def = seedState();
+            state = {
+              ...def, ...d,
+              settings: { ...def.settings, ...(d.settings || {}), gasUrl: url, kop: { ...def.settings.kop, ...(d.settings?.kop || {}) }, officials: { ...def.settings.officials, ...(d.settings?.officials || {}) } }
+            };
+            saveState(true); applyTopLogo(); if (user) render();
+            gasStatus = 'Cloud GAS: Terhubung';
+            if (!silent) toast('Data terbaru berhasil ditarik dari Cloud.');
+          } else {
+            throw new Error('Database Cloud masih kosong. Klik "Push ke Cloud" terlebih dahulu.');
+          }
         }
       } catch (err) {
         gasStatus = 'Gagal Sync';
-        if (!silent) toast('Gagal terhubung ke Cloud GAS.');
+        const reason = err?.message === 'Failed to fetch'
+          ? 'Koneksi diblokir CORS / URL salah / Deploy GAS belum diset ke "Siapa saja" (Anyone).'
+          : (err?.message || 'Gagal terhubung ke Cloud GAS.');
+        if (diagEl) {
+          diagEl.textContent = '⚠️ ' + reason;
+          diagEl.classList.remove('hidden');
+        }
+        if (!silent) toast('Gagal: ' + reason);
       }
       updateSyncBadge();
     }
