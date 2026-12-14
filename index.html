@@ -2576,53 +2576,60 @@
     // =========================================================================
     // CLOUD GOOGLE APPS SCRIPT (GAS) & GOOGLE DRIVE
     // =========================================================================
-    const GAS_TEMPLATE_CODE = `function getDbFile_(folderId) {
-  var fileName = 'SIMASE_156_DATABASE.json';
+    const GAS_TEMPLATE_CODE = `// TEMPEL KODE INI DI GOOGLE APPS SCRIPT (Code.gs) -> DEPLOY -> WEB APP -> AKSES: SIAPA SAJA (ANYONE)
+const FILE_NAME = 'SIMASE_156_DB.json';
+
+function getDbFile_(folderId) {
   var folder = null;
   if (folderId) {
     try { folder = DriveApp.getFolderById(folderId); } catch (e) { folder = null; }
   }
-  var files = folder ? folder.getFilesByName(fileName) : DriveApp.getFilesByName(fileName);
-  if (files.hasNext()) return files.next();
-  var content = '{}';
-  return folder ? folder.createFile(fileName, content, MimeType.PLAIN_TEXT) : DriveApp.createFile(fileName, content, MimeType.PLAIN_TEXT);
+  if (!folder) folder = DriveApp.getRootFolder();
+  var files = folder.getFilesByName(FILE_NAME);
+  return files.hasNext() ? files.next() : folder.createFile(FILE_NAME, '{}', MimeType.PLAIN_TEXT);
 }
 
 function doGet(e) {
-  var props = PropertiesService.getScriptProperties();
-  var mode = props.getProperty('SIMASE_156_MODE') || 'PROPS';
-  var raw = '{}';
-  if (mode === 'DRIVE') {
-    var fileId = props.getProperty('SIMASE_156_FILE_ID');
-    if (fileId) {
-      try { raw = DriveApp.getFileById(fileId).getBlob().getDataAsString(); } catch (err) { raw = '{}'; }
+  try {
+    var folderId = (e && e.parameter && e.parameter.folderId) || '';
+    var props = PropertiesService.getScriptProperties();
+    var mode = props.getProperty('SIMASE_156_MODE') || 'DRIVE';
+    var raw = '';
+    if (mode === 'PROPS' && !folderId) {
+      raw = props.getProperty('SIMASE_156_DB') || '';
     }
-  } else {
-    raw = props.getProperty('SIMASE_156_DB') || '{}';
+    if (!raw || raw === '{}') {
+      var file = getDbFile_(folderId);
+      raw = file.getBlob().getDataAsString() || '{}';
+    }
+    return ContentService.createTextOutput(raw).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message }))
+      .setMimeType(ContentService.MimeType.JSON);
   }
-  return ContentService.createTextOutput(raw).setMimeType(ContentService.MimeType.JSON);
 }
 
 function doPost(e) {
   try {
-    var body = e.postData && e.postData.contents ? e.postData.contents : '{}';
-    var parsed = JSON.parse(body);
-    var jsonStr = JSON.stringify(parsed);
+    var parsed = JSON.parse(e.postData.contents);
+    var payload = (parsed && parsed.data && typeof parsed.data === 'object') ? parsed.data : parsed;
+    var folderId = (parsed && parsed.driveFolderId) || (payload.settings && payload.settings.driveFolderId) || '';
+    var jsonStr = JSON.stringify(payload);
     var props = PropertiesService.getScriptProperties();
-    var folderId = (parsed.settings && parsed.settings.driveFolderId) ? parsed.settings.driveFolderId : '';
+
     if (jsonStr.length < 400000 && !folderId) {
       props.setProperty('SIMASE_156_DB', jsonStr);
       props.setProperty('SIMASE_156_MODE', 'PROPS');
     } else {
-      var file = getDbFile_(folderId);
-      file.setContent(jsonStr);
-      props.setProperty('SIMASE_156_FILE_ID', file.getId());
       props.setProperty('SIMASE_156_MODE', 'DRIVE');
     }
-    return ContentService.createTextOutput(JSON.stringify({ ok: true, time: new Date().toISOString() }))
+
+    var file = getDbFile_(folderId);
+    file.setContent(jsonStr);
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, updated: new Date().toISOString() }))
       .setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
-    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(err) }))
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message }))
       .setMimeType(ContentService.MimeType.JSON);
   }
 }`;
@@ -2719,7 +2726,10 @@ function doPost(e) {
       }
       isSyncingNow = true;
       try {
-        const res = await fetch(url, { method: 'GET', cache: 'no-store' });
+        const folderParam = state.settings.driveFolderId
+          ? (url.includes('?') ? '&' : '?') + 'folderId=' + encodeURIComponent(state.settings.driveFolderId)
+          : '';
+        const res = await fetch(url + folderParam, { method: 'GET', cache: 'no-store' });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const remote = await res.json();
         if (remote && (remote.assets || remote.settings)) {
