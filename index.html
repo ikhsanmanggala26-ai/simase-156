@@ -498,10 +498,24 @@
     }
 
     function startRealtimeAutosaveLoop() {
+      let pullTick = 0;
       setInterval(() => {
-        if (isDirtyCloud && !isSyncingNow && state.settings.gasUrl && state.settings.autoSyncGas && navigator.onLine) {
+        if (!state.settings.gasUrl || !state.settings.autoSyncGas || !navigator.onLine) return;
+
+        // 1. Auto-Push setiap 1 detik jika ada perubahan lokal
+        if (isDirtyCloud && !isSyncingNow) {
           isDirtyCloud = false;
+          pullTick = 0;
           pushGas(true);
+          return;
+        }
+
+        // 2. Auto-Pull setiap 5 detik untuk mengambil pembaruan dari perangkat lain
+        pullTick++;
+        const isModalOpen = !document.getElementById('modalOverlay')?.classList.contains('hidden');
+        if (pullTick >= 5 && !isDirtyCloud && !isSyncingNow && !isModalOpen) {
+          pullTick = 0;
+          pullGas(true);
         }
       }, 1000);
     }
@@ -1674,9 +1688,17 @@
                   </div>
                   <div class="flex gap-1">
                     <button onclick="printKir('${r.id}')" class="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold">🖨️ KIR</button>
-                    ${isCanEdit() ? `<button onclick="openKirForm('${r.id}')" class="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold">Edit</button>` : ''}
+                    ${isCanEdit() ? `
+                      <button onclick="openKirForm('${r.id}')" class="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold">Edit</button>
+                      <button onclick="deleteKir('${r.id}')" class="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold">Hapus</button>
+                    ` : ''}
                   </div>
                 </div>
+                ${items.length ? `
+                  <div class="bg-slate-50 rounded-xl p-2.5 text-[11px] text-slate-600 space-y-1 max-h-24 overflow-y-auto">
+                    ${items.map(it => `<div class="flex justify-between gap-2"><span class="truncate">• ${esc(it.name)}</span><span class="font-bold shrink-0">${it.qty} Unit</span></div>`).join('')}
+                  </div>
+                ` : `<div class="text-[11px] text-slate-400 italic">Belum ada barang di ruangan ini.</div>`}
                 <div class="flex items-center justify-between text-xs pt-2 border-t border-slate-100">
                   <span class="text-slate-500">${items.length} Jenis • <b>${units} Unit</b></span>
                   <span class="font-extrabold text-indigo-700">${fmtRp(val)}</span>
@@ -1686,6 +1708,29 @@
           }).join('')}
         </div>
       `;
+    }
+
+    function deleteKir(id) {
+      const r = state.kir.find(x => x.id === id);
+      if (!r) return;
+      openModal('Konfirmasi Hapus Ruangan KIR', `
+        <p class="text-slate-600">Hapus ruangan <b>${esc(r.name)} (${esc(r.id)})</b>? Aset di dalamnya akan dipindahkan ke status <i>Area Sekolah / Non-KIR</i>.</p>
+        <div class="pt-3 flex justify-end gap-2">
+          <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-200 font-bold">Batal</button>
+          <button onclick="confirmDeleteKir('${id}')" class="px-4 py-2 rounded-xl bg-rose-600 text-white font-bold">Ya, Hapus</button>
+        </div>
+      `);
+    }
+
+    function confirmDeleteKir(id) {
+      const r = state.kir.find(x => x.id === id);
+      state.kir = state.kir.filter(x => x.id !== id);
+      state.assets.forEach(a => { if (a.roomId === id) a.roomId = 'NON-KIR'; });
+      if (r) addLog('KIR', `Menghapus ruangan KIR ${r.name} (${r.id}).`);
+      saveState();
+      closeModal();
+      render();
+      showToast('Ruangan KIR berhasil dihapus.');
     }
 
     function openKirForm(id = null) {
@@ -2031,8 +2076,11 @@
                       </td>
                       <td class="py-2.5 px-3 text-right font-semibold">${fmtRp(b.price)}</td>
                       <td class="py-2.5 px-3 text-right font-extrabold text-slate-900">${fmtRp((Number(b.stock)||0)*(Number(b.price)||0))}</td>
-                      <td class="py-2.5 px-3 text-right space-x-1">
-                        ${isCanEdit() ? `<button onclick="openBhpForm('${b.id}')" class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold">Edit</button>` : ''}
+                      <td class="py-2.5 px-3 text-right space-x-1 whitespace-nowrap">
+                        ${isCanEdit() ? `
+                          <button onclick="openBhpForm('${b.id}')" class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold">Edit</button>
+                          <button onclick="deleteBhp('${b.id}')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold">Hapus</button>
+                        ` : ''}
                       </td>
                     </tr>
                   `;
@@ -2053,7 +2101,7 @@
                   <th class="py-3 px-3">Barang Diambil</th>
                   <th class="py-3 px-3">Jumlah</th>
                   <th class="py-3 px-3">Bukti</th>
-                  <th class="py-3 px-3 text-right">Cetak</th>
+                  <th class="py-3 px-3 text-right">Cetak &amp; Aksi</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
@@ -2066,8 +2114,9 @@
                     <td class="py-2.5 px-3">
                       ${l.proofPhoto ? `<img src="${l.proofPhoto}" onclick="previewPhoto('${l.id}','bhplog')" class="w-9 h-9 rounded-lg object-cover border cursor-pointer" />` : '-'}
                     </td>
-                    <td class="py-2.5 px-3 text-right">
+                    <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
                       <button onclick="printBhpSlip('${l.id}')" class="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-bold">🖨️ Bukti</button>
+                      ${isCanEdit() ? `<button onclick="deleteBhpLog('${l.id}')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold">Hapus</button>` : ''}
                     </td>
                   </tr>
                 `).join('')}
@@ -2076,6 +2125,54 @@
           </div>
         </div>
       `;
+    }
+
+    function deleteBhp(id) {
+      const b = state.bhp.find(x => x.id === id);
+      if (!b) return;
+      openModal('Konfirmasi Hapus Barang BHP', `
+        <p class="text-slate-600">Hapus item persediaan <b>${esc(b.name)}</b> dari daftar stok?</p>
+        <div class="pt-3 flex justify-end gap-2">
+          <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-200 font-bold">Batal</button>
+          <button onclick="confirmDeleteBhp('${id}')" class="px-4 py-2 rounded-xl bg-rose-600 text-white font-bold">Ya, Hapus</button>
+        </div>
+      `);
+    }
+
+    function confirmDeleteBhp(id) {
+      const b = state.bhp.find(x => x.id === id);
+      state.bhp = state.bhp.filter(x => x.id !== id);
+      if (b) addLog('STOK', `Menghapus barang BHP ${b.name}.`);
+      saveState();
+      closeModal();
+      render();
+      showToast('Barang BHP dihapus.');
+    }
+
+    function deleteBhpLog(id) {
+      const l = state.bhpLogs.find(x => x.id === id);
+      if (!l) return;
+      openModal('Konfirmasi Hapus Riwayat Pengambilan', `
+        <p class="text-slate-600">Hapus riwayat pengambilan <b>${l.qty} ${esc(l.unit || '')} ${esc(l.bhpName)}</b> oleh <b>${esc(l.gtkName)}</b>? Stok barang akan dikembalikan otomatis jika item masih ada.</p>
+        <div class="pt-3 flex justify-end gap-2">
+          <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-200 font-bold">Batal</button>
+          <button onclick="confirmDeleteBhpLog('${id}')" class="px-4 py-2 rounded-xl bg-rose-600 text-white font-bold">Ya, Hapus</button>
+        </div>
+      `);
+    }
+
+    function confirmDeleteBhpLog(id) {
+      const l = state.bhpLogs.find(x => x.id === id);
+      if (l) {
+        const item = state.bhp.find(b => b.id === l.bhpId);
+        if (item) item.stock = (Number(item.stock) || 0) + (Number(l.qty) || 0);
+        state.bhpLogs = state.bhpLogs.filter(x => x.id !== id);
+        addLog('STOK', `Menghapus riwayat pengambilan BHP ${l.bhpName} (${l.qty} ${l.unit || ''}).`);
+      }
+      saveState();
+      closeModal();
+      render();
+      showToast('Riwayat pengambilan dihapus & stok dipulihkan.');
     }
 
     function openBhpForm(id = null) {
@@ -2233,11 +2330,11 @@
       el.innerHTML = `
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 class="text-base font-extrabold text-slate-900">Direktori Guru &amp; Tenaga Kependidikan (GTK)</h2>
-            <p class="text-xs text-slate-500">Data penanggung jawab KIR &amp; peminjam aset aktif SMP Negeri 156 Jakarta.</p>
-          </div>
-          <div class="flex gap-1.5">
-            ${isCanEdit() ? `<button onclick="openGtkForm()" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">+ Tambah GTK</button>` : ''}
+          <div class="flex flex-wrap gap-1.5">
+            ${isCanEdit() ? `
+              <button onclick="openGtkForm()" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">+ Tambah GTK</button>
+              <button onclick="openImportGtkModal()" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold">Import GTK</button>
+            ` : ''}
             <button onclick="exportGtkExcel()" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold">Excel GTK</button>
           </div>
         </div>
@@ -2286,8 +2383,11 @@
                       <td class="py-2.5 px-3">
                         ${activeCount > 0 ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-bold text-[11px]">${activeCount} Unit</span>` : `<span class="text-slate-400">0 Unit</span>`}
                       </td>
-                      <td class="py-2.5 px-3 text-right">
-                        ${isCanEdit() ? `<button onclick="openGtkForm('${g.id}')" class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold">Edit</button>` : ''}
+                      <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+                        ${isCanEdit() ? `
+                          <button onclick="openGtkForm('${g.id}')" class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold">Edit</button>
+                          <button onclick="deleteGtk('${g.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold">Hapus</button>
+                        ` : ''}
                       </td>
                     </tr>
                   `;
@@ -2299,544 +2399,38 @@
       `;
     }
 
-    function openGtkForm(id = null) {
-      const g = id ? state.gtk.find(x => x.id === id) : null;
-      openModal(g ? 'Edit Data GTK' : 'Tambah Pegawai (GTK)', `
-        <form onsubmit="saveGtk(event, '${g ? g.id : ''}')" class="space-y-3">
-          <div>
-            <label class="block font-bold text-slate-600 mb-1">Nama Lengkap &amp; Gelar</label>
-            <input id="gName" required value="${esc(g?.name || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-200" />
-          </div>
-          <div class="grid grid-cols-2 gap-2.5">
-            <div>
-              <label class="block font-bold text-slate-600 mb-1">NIP / NIKKI</label>
-              <input id="gNip" value="${esc(g?.nip || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-200" />
-            </div>
-            <div>
-              <label class="block font-bold text-slate-600 mb-1">Status Kepegawaian</label>
-              <select id="gStatus" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
-                <option value="PNS" ${g?.status==='PNS'?'selected':''}>PNS</option>
-                <option value="PPPK" ${g?.status==='PPPK'?'selected':''}>PPPK</option>
-                <option value="KKI" ${g?.status==='KKI'?'selected':''}>KKI / Honorer</option>
-              </select>
-            </div>
-          </div>
-          <div>
-            <label class="block font-bold text-slate-600 mb-1">Jabatan / Tugas</label>
-            <input id="gRole" required value="${esc(g?.role || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-200" />
-          </div>
-          <div class="pt-2 flex justify-end gap-2">
-            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-200 font-bold">Batal</button>
-            <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold">Simpan GTK</button>
-          </div>
-        </form>
+    function deleteGtk(id) {
+      const g = state.gtk.find(x => x.id === id);
+      if (!g) return;
+      openModal('Konfirmasi Hapus Data GTK', `
+        <p class="text-slate-600">Hapus pegawai <b>${esc(g.name)}</b> dari direktori GTK? Riwayat BAST lama tetap aman tersimpan.</p>
+        <div class="pt-3 flex justify-end gap-2">
+          <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-200 font-bold">Batal</button>
+          <button onclick="confirmDeleteGtk('${id}')" class="px-4 py-2 rounded-xl bg-rose-600 text-white font-bold">Ya, Hapus</button>
+        </div>
       `);
     }
 
-    function saveGtk(e, id) {
-      e.preventDefault();
-      const obj = {
-        id: id || ('gtk-' + Date.now().toString().slice(-5)),
-        name: document.getElementById('gName').value.trim(),
-        nip: document.getElementById('gNip').value.trim(),
-        status: document.getElementById('gStatus').value,
-        role: document.getElementById('gRole').value.trim(),
-        phone: ''
-      };
-      if (id) {
-        const idx = state.gtk.findIndex(x => x.id === id);
-        if (idx >= 0) state.gtk[idx] = obj;
-      } else {
-        state.gtk.push(obj);
-      }
-      addLog('SYSTEM', `Menyimpan data GTK ${obj.name}.`);
+    function confirmDeleteGtk(id) {
+      const g = state.gtk.find(x => x.id === id);
+      state.gtk = state.gtk.filter(x => x.id !== id);
+      if (g) addLog('SYSTEM', `Menghapus data GTK ${g.name}.`);
       saveState();
       closeModal();
       render();
-      showToast('Data GTK disimpan.');
+      showToast('Data GTK berhasil dihapus.');
     }
 
-    // =========================================================================
-    // MODUL 6: ANALITIK & GEMINI AI
-    // =========================================================================
-    function renderAi(el) {
-      const filteredLogs = state.logs.filter(l => {
-        if (logFilter === 'ALL') return true;
-        if (logFilter === 'ASET') return l.cat === 'ASET' || l.cat === 'KIR';
-        if (logFilter === 'PINJAM') return l.cat === 'PINJAM' || l.cat === 'STOK';
-        return l.cat === 'SYSTEM';
-      });
-
-      el.innerHTML = `
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 class="text-base font-extrabold text-slate-900">Analitik Aset, Audit Sistem &amp; Asisten AI</h2>
-            <p class="text-xs text-slate-500">Visualisasi kondisi fisik, sumber dana (BOS, BOP, PEMPROV DKI) &amp; diagnostik inventaris.</p>
-          </div>
-          <button onclick="openAiModal()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">✨ Tanya Asisten Gemini AI</button>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <h3 class="text-xs font-extrabold text-slate-800 mb-3">Komposisi Kondisi Fisik Aset (Unit)</h3>
-            <div class="h-56"><canvas id="chartCond"></canvas></div>
-          </div>
-          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <h3 class="text-xs font-extrabold text-slate-800 mb-3">Sebaran Sumber Dana Aset (Register)</h3>
-            <div class="h-56"><canvas id="chartSrc"></canvas></div>
-          </div>
-        </div>
-
-        ${user.role !== 'guest' ? `
-          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <h3 class="text-xs font-extrabold text-slate-800">Log Audit Sistem Live</h3>
-              <div class="flex flex-wrap gap-1 text-[11px] font-bold">
-                <button onclick="logFilter='ALL'; render()" class="px-2.5 py-1 rounded-lg ${logFilter==='ALL'?'bg-slate-900 text-white':'bg-slate-100 text-slate-600'}">Semua</button>
-                <button onclick="logFilter='ASET'; render()" class="px-2.5 py-1 rounded-lg ${logFilter==='ASET'?'bg-slate-900 text-white':'bg-slate-100 text-slate-600'}">Aset &amp; KIR</button>
-                <button onclick="logFilter='PINJAM'; render()" class="px-2.5 py-1 rounded-lg ${logFilter==='PINJAM'?'bg-slate-900 text-white':'bg-slate-100 text-slate-600'}">Pinjam &amp; Stok</button>
-                <button onclick="logFilter='SYSTEM'; render()" class="px-2.5 py-1 rounded-lg ${logFilter==='SYSTEM'?'bg-slate-900 text-white':'bg-slate-100 text-slate-600'}">Sistem &amp; Akses</button>
-              </div>
-            </div>
-            <div class="max-h-64 overflow-y-auto divide-y divide-slate-100 text-xs">
-              ${filteredLogs.map(l => `
-                <div class="py-2 flex items-start justify-between gap-2">
-                  <div>
-                    <span class="px-1.5 py-0.5 rounded bg-slate-100 font-mono text-[10px] font-bold text-slate-600 mr-1.5">${esc(l.cat)}</span>
-                    <span class="text-slate-800">${esc(l.text)}</span>
-                  </div>
-                  <span class="text-[11px] text-slate-400 whitespace-nowrap">${esc(l.time)}</span>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-        ` : ''}
-      `;
-
-      setTimeout(renderAnalyticsCharts, 30);
-    }
-
-    function renderAnalyticsCharts() {
-      const c1 = document.getElementById('chartCond');
-      const c2 = document.getElementById('chartSrc');
-      if (!c1 || !c2 || !window.Chart) return;
-
-      if (chartCondInstance) chartCondInstance.destroy();
-      if (chartSrcInstance) chartSrcInstance.destroy();
-
-      const baik = state.assets.filter(a => a.cond === 'Baik').reduce((s, a) => s + (Number(a.qty) || 1), 0);
-      const ringan = state.assets.filter(a => a.cond === 'Rusak Ringan').reduce((s, a) => s + (Number(a.qty) || 1), 0);
-      const berat = state.assets.filter(a => a.cond === 'Rusak Berat').reduce((s, a) => s + (Number(a.qty) || 1), 0);
-
-      chartCondInstance = new Chart(c1, {
-        type: 'doughnut',
-        data: {
-          labels: ['Baik', 'Rusak Ringan', 'Rusak Berat'],
-          datasets: [{ data: [baik, ringan, berat], backgroundColor: ['#10b981', '#f59e0b', '#ef4444'] }]
-        },
-        options: { responsive: true, maintainAspectRatio: false }
-      });
-
-      const sources = ['BOS', 'BOP', 'PEMPROV DKI', 'Kapitalisasi', 'Hibah'];
-      const srcCounts = sources.map(src => state.assets.filter(a => a.source === src).length);
-
-      chartSrcInstance = new Chart(c2, {
-        type: 'bar',
-        data: {
-          labels: sources,
-          datasets: [{ label: 'Jumlah Register', data: srcCounts, backgroundColor: '#4f46e5', borderRadius: 8 }]
-        },
-        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
-      });
-    }
-
-    // =========================================================================
-    // DOKUMEN CETAK RESMI (A4 + KOP SURAT + TANDA TANGAN PEJABAT)
-    // =========================================================================
-    function buildKopHeaderHtml(title, subtitle = '') {
-      const s = state.settings;
-      return `
-        <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:3px double #000;padding-bottom:8px;margin-bottom:14px;gap:12px;">
-          <div style="width:68px;text-align:center;">
-            ${s.logoLeft ? `<img src="${s.logoLeft}" style="max-height:64px;max-width:64px;object-fit:contain;margin:auto;" />` : ''}
-          </div>
-          <div style="flex:1;text-align:center;line-height:1.25;">
-            <div style="font-size:11pt;font-weight:700;">${esc(s.kopLine1)}</div>
-            <div style="font-size:11pt;font-weight:700;">${esc(s.kopLine2)}</div>
-            <div style="font-size:14pt;font-weight:900;">${esc(s.kopLine3)}</div>
-            <div style="font-size:8.5pt;">${esc(s.kopLine4)}</div>
-          </div>
-          <div style="width:68px;text-align:center;">
-            ${s.logoRight ? `<img src="${s.logoRight}" style="max-height:64px;max-width:64px;object-fit:contain;margin:auto;" />` : ''}
-          </div>
-        </div>
-        <div style="text-align:center;margin-bottom:12px;">
-          <div style="font-size:12pt;font-weight:800;text-decoration:underline;">${esc(title)}</div>
-          ${subtitle ? `<div style="font-size:9.5pt;margin-top:2px;">${esc(subtitle)}</div>` : ''}
-        </div>
-      `;
-    }
-
-    function buildSignatureBlockHtml(extraColTitle = '', extraColName = '', extraColNip = '') {
-      const s = state.settings;
-      const dateStr = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
-      return `
-        <table style="width:100%;margin-top:24px;font-size:9.5pt;text-align:center;border-collapse:collapse;page-break-inside:avoid;">
-          <tr>
-            <td style="width:${extraColTitle ? '33%' : '50%'};vertical-align:top;">
-              <div>Mengetahui,</div>
-              <div>Kepala ${esc(s.schoolName)}</div>
-              <div style="height:56px;"></div>
-              <div style="font-weight:700;text-decoration:underline;">${esc(s.ksName)}</div>
-              <div>NIP. ${esc(s.ksNip)}</div>
-            </td>
-            ${extraColTitle ? `
-              <td style="width:34%;vertical-align:top;">
-                <div>&nbsp;</div>
-                <div>${esc(extraColTitle)}</div>
-                <div style="height:56px;"></div>
-                <div style="font-weight:700;text-decoration:underline;">${esc(extraColName)}</div>
-                <div>NIP. ${esc(extraColNip || '-')}</div>
-              </td>
-            ` : ''}
-            <td style="width:${extraColTitle ? '33%' : '50%'};vertical-align:top;">
-              <div>Jakarta, ${dateStr}</div>
-              <div>Pengurus Barang Pembantu</div>
-              <div style="height:56px;"></div>
-              <div style="font-weight:700;text-decoration:underline;">${esc(s.pbName)}</div>
-              <div>NIP. ${esc(s.pbNip)}</div>
-            </td>
-          </tr>
-        </table>
-      `;
-    }
-
-    function renderAssetPrintTable(list, title, subtitle) {
-      let sumQty = 0;
-      let sumVal = 0;
-      const rows = list.map((a, idx) => {
-        const st = getAssetLoanStats(a);
-        const tot = st.totalQty * (Number(a.price) || 0);
-        sumQty += st.totalQty;
-        sumVal += tot;
-        return `
-          <tr>
-            <td style="border:1px solid #333;padding:4px;text-align:center;">${idx + 1}</td>
-            <td style="border:1px solid #333;padding:4px;text-align:center;">KIB ${esc(a.kib)}</td>
-            <td style="border:1px solid #333;padding:4px;font-family:monospace;">${esc(a.code)}<br/>Reg ${esc(a.reg || '0001')}</td>
-            <td style="border:1px solid #333;padding:4px;"><b>${esc(a.name)}</b><br/><span style="font-size:8pt;">${esc(a.brand || '-')} (${esc(a.year)})</span></td>
-            <td style="border:1px solid #333;padding:4px;text-align:center;">${st.totalQty} (${st.availQty} Tsd)</td>
-            <td style="border:1px solid #333;padding:4px;text-align:center;">${esc(a.source || '-')}</td>
-            <td style="border:1px solid #333;padding:4px;text-align:center;">${esc(a.cond)}</td>
-            <td style="border:1px solid #333;padding:4px;">${esc(getRoomLabel(a.roomId))}</td>
-            <td style="border:1px solid #333;padding:4px;text-align:right;">${fmtRpPrint(tot)}</td>
-          </tr>
-        `;
-      }).join('');
-
-      document.getElementById('printArea').innerHTML = `
-        <div style="font-size:9pt;">
-          ${buildKopHeaderHtml(title, subtitle)}
-          <table style="width:100%;border-collapse:collapse;font-size:8.5pt;">
-            <thead>
-              <tr style="background:#f1f5f9;">
-                <th style="border:1px solid #333;padding:5px;">No</th>
-                <th style="border:1px solid #333;padding:5px;">KIB</th>
-                <th style="border:1px solid #333;padding:5px;">Kode &amp; Reg</th>
-                <th style="border:1px solid #333;padding:5px;">Nama &amp; Spesifikasi Aset</th>
-                <th style="border:1px solid #333;padding:5px;">Jumlah</th>
-                <th style="border:1px solid #333;padding:5px;">Sumber</th>
-                <th style="border:1px solid #333;padding:5px;">Kondisi</th>
-                <th style="border:1px solid #333;padding:5px;">Lokasi</th>
-                <th style="border:1px solid #333;padding:5px;text-align:right;">Nilai Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rows}
-              <tr style="font-weight:800;background:#f8fafc;">
-                <td colspan="4" style="border:1px solid #333;padding:5px;text-align:right;">TOTAL KESELURUHAN</td>
-                <td style="border:1px solid #333;padding:5px;text-align:center;">${sumQty} Unit</td>
-                <td colspan="3" style="border:1px solid #333;padding:5px;"></td>
-                <td style="border:1px solid #333;padding:5px;text-align:right;">${fmtRpPrint(sumVal)}</td>
-              </tr>
-            </tbody>
-          </table>
-          ${buildSignatureBlockHtml()}
-        </div>
-      `;
-      window.print();
-    }
-
-    function printAllAssets() {
-      renderAssetPrintTable(state.assets, 'LAPORAN INVENTARIS ASET TETAP (KIB A – E)', `Kode Lokasi: ${state.settings.lokasiKode} • Seluruh Data Aset`);
-    }
-
-    function printFilteredAssets() {
-      const list = getFilteredAssets();
-      const parts = [];
-      if (assetFilter.kib !== 'ALL') parts.push(`KIB ${assetFilter.kib}`);
-      if (assetFilter.source !== 'ALL') parts.push(`Sumber: ${assetFilter.source}`);
-      if (assetFilter.cond !== 'ALL') parts.push(`Kondisi: ${assetFilter.cond}`);
-      if (assetFilter.status !== 'ALL') parts.push(`Status: ${assetFilter.status}`);
-      if (assetFilter.q) parts.push(`Kata kunci: "${assetFilter.q}"`);
-      const filterDesc = parts.length ? `Filter Aktif: ${parts.join(' | ')}` : 'Filter Aktif: Semua Aset';
-      renderAssetPrintTable(list, 'LAPORAN ASET TERFILTER (KIB A – E)', filterDesc);
-    }
-
-    function printKir(roomId) {
-      const rooms = roomId === 'ALL' ? state.kir : state.kir.filter(r => r.id === roomId);
-      if (!rooms.length) return showToast('Data ruangan KIR tidak ditemukan.');
-      const htmlPages = rooms.map((r, rIdx) => {
-        const items = state.assets.filter(a => a.roomId === r.id);
-        let sumQty = 0;
-        const rows = items.length ? items.map((a, i) => {
-          sumQty += Number(a.qty) || 1;
-          return `
-            <tr>
-              <td style="border:1px solid #333;padding:4px;text-align:center;">${i + 1}</td>
-              <td style="border:1px solid #333;padding:4px;font-family:monospace;">${esc(a.code)}</td>
-              <td style="border:1px solid #333;padding:4px;"><b>${esc(a.name)}</b> (${esc(a.brand || '-')})</td>
-              <td style="border:1px solid #333;padding:4px;text-align:center;">${esc(a.year)}</td>
-              <td style="border:1px solid #333;padding:4px;text-align:center;">${a.qty}</td>
-              <td style="border:1px solid #333;padding:4px;text-align:center;">${esc(a.cond)}</td>
-            </tr>
-          `;
-        }).join('') : `<tr><td colspan="6" style="border:1px solid #333;padding:8px;text-align:center;">Belum ada barang terdaftar di ruangan ini.</td></tr>`;
-
-        const pic = state.gtk.find(g => g.id === r.picId);
-        return `
-          <div class="${rIdx < rooms.length - 1 ? 'page-break' : ''}" style="font-size:9pt;">
-            ${buildKopHeaderHtml('KARTU INVENTARIS RUANGAN (KIR)', `Ruangan: ${r.name} (${r.id}) • ${r.floor || 'Lantai 1'}`)}
-            <table style="width:100%;border-collapse:collapse;font-size:8.5pt;">
-              <thead>
-                <tr style="background:#f1f5f9;">
-                  <th style="border:1px solid #333;padding:5px;">No</th>
-                  <th style="border:1px solid #333;padding:5px;">Kode Barang</th>
-                  <th style="border:1px solid #333;padding:5px;">Nama &amp; Merek Barang</th>
-                  <th style="border:1px solid #333;padding:5px;">Tahun</th>
-                  <th style="border:1px solid #333;padding:5px;">Jumlah</th>
-                  <th style="border:1px solid #333;padding:5px;">Kondisi</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${rows}
-                <tr style="font-weight:800;">
-                  <td colspan="4" style="border:1px solid #333;padding:5px;text-align:right;">TOTAL UNIT DI RUANGAN</td>
-                  <td style="border:1px solid #333;padding:5px;text-align:center;">${sumQty} Unit</td>
-                  <td style="border:1px solid #333;padding:5px;"></td>
-                </tr>
-              </tbody>
-            </table>
-            ${buildSignatureBlockHtml('Penanggung Jawab Ruangan,', r.picName || '-', pic?.nip || '-')}
-          </div>
-        `;
-      }).join('');
-
-      document.getElementById('printArea').innerHTML = htmlPages;
-      window.print();
-    }
-
-    function printBast(loanId) {
-      const l = state.loans.find(x => x.id === loanId);
-      if (!l) return showToast('Data transaksi peminjaman tidak ditemukan.');
-      const asset = state.assets.find(a => a.id === l.assetId);
-      document.getElementById('printArea').innerHTML = `
-        <div style="font-size:10pt;line-height:1.45;">
-          ${buildKopHeaderHtml('BERITA ACARA SERAH TERIMA PEMINJAMAN ASET (BAST)', `Nomor: ${l.bastNo}`)}
-          <p>Pada hari ini, tanggal <b>${esc(l.dateOut)}</b>, kami yang bertanda tangan di bawah ini:</p>
-          <table style="width:100%;margin:8px 0;font-size:9.5pt;">
-            <tr><td style="width:150px;">1. Nama / NIP</td><td>: <b>${esc(state.settings.pbName)}</b> / NIP. ${esc(state.settings.pbNip)}</td></tr>
-            <tr><td>&nbsp;&nbsp;&nbsp;&nbsp;Jabatan</td><td>: Pengurus Barang Pembantu ${esc(state.settings.schoolName)} (<b>PIHAK PERTAMA</b>)</td></tr>
-            <tr><td style="padding-top:6px;">2. Nama / NIP</td><td style="padding-top:6px;">: <b>${esc(l.gtkName)}</b> / NIP. ${esc(l.gtkNip || '-')}</td></tr>
-            <tr><td>&nbsp;&nbsp;&nbsp;&nbsp;Status</td><td>: Guru / Tenaga Kependidikan ${esc(state.settings.schoolName)} (<b>PIHAK KEDUA</b>)</td></tr>
-          </table>
-          <p>PIHAK PERTAMA menyerahkan barang inventaris sekolah kepada PIHAK KEDUA untuk dipinjam dan dipergunakan sebagaimana mestinya, dengan rincian sebagai berikut:</p>
-          <table style="width:100%;border-collapse:collapse;margin:10px 0;font-size:9pt;">
-            <thead>
-              <tr style="background:#f1f5f9;">
-                <th style="border:1px solid #333;padding:6px;">No</th>
-                <th style="border:1px solid #333;padding:6px;">Kode Barang</th>
-                <th style="border:1px solid #333;padding:6px;">Nama &amp; Spesifikasi Barang</th>
-                <th style="border:1px solid #333;padding:6px;">Jumlah</th>
-                <th style="border:1px solid #333;padding:6px;">Kondisi</th>
-                <th style="border:1px solid #333;padding:6px;">Batas Kembali</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td style="border:1px solid #333;padding:6px;text-align:center;">1</td>
-                <td style="border:1px solid #333;padding:6px;font-family:monospace;">${esc(l.assetCode || asset?.code || '-')}</td>
-                <td style="border:1px solid #333;padding:6px;"><b>${esc(l.assetName)}</b><br/><span style="font-size:8pt;">${esc(asset?.brand || '-')} • Keperluan: ${esc(l.purpose || '-')}</span></td>
-                <td style="border:1px solid #333;padding:6px;text-align:center;"><b>${l.qty} Unit</b></td>
-                <td style="border:1px solid #333;padding:6px;text-align:center;">${esc(asset?.cond || 'Baik')}</td>
-                <td style="border:1px solid #333;padding:6px;text-align:center;">${esc(l.dateDue || '-')}</td>
-              </tr>
-            </tbody>
-          </table>
-          <p>Demikian Berita Acara Serah Terima Peminjaman ini dibuat untuk dipergunakan dan dipertanggungjawabkan sesuai ketentuan yang berlaku.</p>
-          ${buildSignatureBlockHtml('Pihak Kedua (Peminjam),', l.gtkName, l.gtkNip || '-')}
-        </div>
-      `;
-      window.print();
-    }
-
-    function printLoanRecap() {
-      const rows = state.loans.map((l, i) => `
-        <tr>
-          <td style="border:1px solid #333;padding:4px;text-align:center;">${i + 1}</td>
-          <td style="border:1px solid #333;padding:4px;font-family:monospace;">${esc(l.bastNo)}</td>
-          <td style="border:1px solid #333;padding:4px;">${esc(l.gtkName)}</td>
-          <td style="border:1px solid #333;padding:4px;">${esc(l.assetName)}</td>
-          <td style="border:1px solid #333;padding:4px;text-align:center;">${l.qty} Unit</td>
-          <td style="border:1px solid #333;padding:4px;text-align:center;">${esc(l.dateOut)}</td>
-          <td style="border:1px solid #333;padding:4px;text-align:center;">${esc(l.status)}</td>
-        </tr>
-      `).join('');
-      document.getElementById('printArea').innerHTML = `
-        <div style="font-size:9pt;">
-          ${buildKopHeaderHtml('REKAPITULASI PEMINJAMAN ASET SEKOLAH')}
-          <table style="width:100%;border-collapse:collapse;font-size:8.5pt;">
-            <thead>
-              <tr style="background:#f1f5f9;">
-                <th style="border:1px solid #333;padding:5px;">No</th>
-                <th style="border:1px solid #333;padding:5px;">No. BAST</th>
-                <th style="border:1px solid #333;padding:5px;">Peminjam</th>
-                <th style="border:1px solid #333;padding:5px;">Nama Aset</th>
-                <th style="border:1px solid #333;padding:5px;">Jumlah</th>
-                <th style="border:1px solid #333;padding:5px;">Tgl Pinjam</th>
-                <th style="border:1px solid #333;padding:5px;">Status</th>
-              </tr>
-            </thead>
-            <tbody>${rows}</tbody>
-          </table>
-          ${buildSignatureBlockHtml()}
-        </div>
-      `;
-      window.print();
-    }
-
-    function printBhpSlip(logId) {
-      const l = state.bhpLogs.find(x => x.id === logId);
-      if (!l) return;
-      document.getElementById('printArea').innerHTML = `
-        <div style="font-size:10pt;">
-          ${buildKopHeaderHtml('BUKTI PENGAMBILAN BARANG HABIS PAKAI (BHP)', `Tanggal: ${l.date}`)}
-          <table style="width:100%;border-collapse:collapse;font-size:9pt;margin:12px 0;">
-            <tr><th style="border:1px solid #333;padding:6px;text-align:left;width:180px;">Nama Pegawai (GTK)</th><td style="border:1px solid #333;padding:6px;">${esc(l.gtkName)}</td></tr>
-            <tr><th style="border:1px solid #333;padding:6px;text-align:left;">Nama Barang</th><td style="border:1px solid #333;padding:6px;">${esc(l.bhpName)}</td></tr>
-            <tr><th style="border:1px solid #333;padding:6px;text-align:left;">Jumlah Diambil</th><td style="border:1px solid #333;padding:6px;"><b>${l.qty} ${esc(l.unit || '')}</b></td></tr>
-            <tr><th style="border:1px solid #333;padding:6px;text-align:left;">Keperluan</th><td style="border:1px solid #333;padding:6px;">${esc(l.note || '-')}</td></tr>
-          </table>
-          ${buildSignatureBlockHtml('Penerima Barang,', l.gtkName, '-')}
-        </div>
-      `;
-      window.print();
-    }
-
-    function printBhpReport() {
-      const rows = state.bhp.map((b, i) => `
-        <tr>
-          <td style="border:1px solid #333;padding:4px;text-align:center;">${i + 1}</td>
-          <td style="border:1px solid #333;padding:4px;font-family:monospace;">${esc(b.code)}</td>
-          <td style="border:1px solid #333;padding:4px;">${esc(b.name)}</td>
-          <td style="border:1px solid #333;padding:4px;text-align:center;">${b.stock} ${esc(b.unit)}</td>
-          <td style="border:1px solid #333;padding:4px;text-align:right;">${fmtRpPrint(b.price)}</td>
-          <td style="border:1px solid #333;padding:4px;text-align:right;">${fmtRpPrint((Number(b.stock)||0)*(Number(b.price)||0))}</td>
-        </tr>
-      `).join('');
-      document.getElementById('printArea').innerHTML = `
-        <div style="font-size:9pt;">
-          ${buildKopHeaderHtml('LAPORAN PERSEDIAAN BARANG HABIS PAKAI (BHP)')}
-          <table style="width:100%;border-collapse:collapse;font-size:8.5pt;">
-            <thead>
-              <tr style="background:#f1f5f9;">
-                <th style="border:1px solid #333;padding:5px;">No</th>
-                <th style="border:1px solid #333;padding:5px;">Kode</th>
-                <th style="border:1px solid #333;padding:5px;">Nama Barang</th>
-                <th style="border:1px solid #333;padding:5px;">Sisa Stok</th>
-                <th style="border:1px solid #333;padding:5px;text-align:right;">Harga Satuan</th>
-                <th style="border:1px solid #333;padding:5px;text-align:right;">Total Nilai</th>
-              </tr>
-            </thead>
-            <tbody>${rows}</tbody>
-          </table>
-          ${buildSignatureBlockHtml()}
-        </div>
-      `;
-      window.print();
-    }
-
-    // =========================================================================
-    // EKSPOR & IMPOR EXCEL / CSV
-    // =========================================================================
-    function exportAsetCsv() {
-      const rows = [['KIB', 'Kode', 'Register', 'Nama Aset', 'Merek', 'Tahun', 'Jumlah', 'Tersedia', 'Dipinjam', 'Harga Satuan', 'Sumber', 'Kondisi', 'Ruangan']];
-      getFilteredAssets().forEach(a => {
-        const st = getAssetLoanStats(a);
-        rows.push([a.kib, a.code, a.reg, a.name, a.brand, a.year, st.totalQty, st.availQty, st.borrowedQty, a.price, a.source, a.cond, getRoomLabel(a.roomId)]);
-      });
-      const csv = rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'aset_smpn156.csv';
-      a.click();
-    }
-
-    function exportAsetExcel() {
-      if (!window.XLSX) return showToast('Library Excel belum termuat.');
-      const data = getFilteredAssets().map(a => {
-        const st = getAssetLoanStats(a);
-        return {
-          KIB: a.kib, Kode: a.code, Register: a.reg, Nama: a.name, Merek: a.brand,
-          Tahun: a.year, Jumlah: st.totalQty, Tersedia: st.availQty, Dipinjam: st.borrowedQty,
-          Harga_Satuan: a.price, Total_Nilai: st.totalQty * (Number(a.price) || 0),
-          Sumber_Dana: a.source, Kondisi: a.cond, Ruangan: getRoomLabel(a.roomId)
-        };
-      });
-      const ws = XLSX.utils.json_to_sheet(data);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Aset_156');
-      XLSX.writeFile(wb, 'Aset_SMPN156.xlsx');
-    }
-
-    function exportKirExcel() {
-      if (!window.XLSX) return;
-      const data = state.kir.map(r => ({ Kode: r.id, Ruangan: r.name, Lantai: r.floor, Penanggung_Jawab: r.picName }));
-      const ws = XLSX.utils.json_to_sheet(data);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'KIR_156');
-      XLSX.writeFile(wb, 'KIR_SMPN156.xlsx');
-    }
-
-    function exportBhpExcel() {
-      if (!window.XLSX) return;
-      const data = state.bhp.map(b => ({ Kode: b.code, Nama: b.name, Satuan: b.unit, Stok: b.stock, Harga: b.price }));
-      const ws = XLSX.utils.json_to_sheet(data);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'BHP_156');
-      XLSX.writeFile(wb, 'Persediaan_BHP_SMPN156.xlsx');
-    }
-
-    function exportGtkExcel() {
-      if (!window.XLSX) return;
-      const data = state.gtk.map(g => ({ Nama: g.name, NIP: g.nip, Jabatan: g.role, Status: g.status }));
-      const ws = XLSX.utils.json_to_sheet(data);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'GTK_156');
-      XLSX.writeFile(wb, 'Pegawai_GTK_SMPN156.xlsx');
-    }
-
-    function openImportAsetModal() {
-      openModal('Import Data Aset (Excel / CSV)', `
+    function openImportGtkModal() {
+      openModal('Import Data Pegawai GTK (Excel / CSV)', `
         <div class="space-y-3">
-          <p class="text-slate-600">Unggah file <code>.xlsx</code> atau <code>.csv</code> dengan kolom: <b>KIB, Kode, Register, Nama, Merek, Tahun, Jumlah, Harga_Satuan, Sumber_Dana, Kondisi</b>.</p>
-          <input type="file" accept=".xlsx,.xls,.csv" onchange="processImportAset(event)" class="w-full text-xs" />
+          <p class="text-slate-600">Unggah file <code>.xlsx</code> atau <code>.csv</code> dengan kolom: <b>Nama, NIP, Jabatan, Status</b>.</p>
+          <input type="file" accept=".xlsx,.xls,.csv" onchange="processImportGtk(event)" class="w-full text-xs" />
         </div>
       `);
     }
 
-    function processImportAset(e) {
+    function processImportGtk(e) {
       const file = e.target.files?.[0];
       if (!file || !window.XLSX) return;
       const reader = new FileReader();
@@ -2846,30 +2440,24 @@
           const sheet = wb.Sheets[wb.SheetNames[0]];
           const rows = XLSX.utils.sheet_to_json(sheet);
           rows.forEach((r, i) => {
-            const kib = String(r.KIB || 'B').toUpperCase().trim();
-            state.assets.unshift({
-              id: 'AST-' + Date.now().toString().slice(-5) + i,
-              kib: ['A', 'B', 'C', 'D', 'E'].includes(kib) ? kib : 'B',
-              code: String(r.Kode || '1.3.2.10.01.02.001'),
-              reg: String(r.Register || String(i + 1).padStart(4, '0')),
-              name: String(r.Nama || r['Nama Aset'] || 'Aset Import'),
-              brand: String(r.Merek || '-'),
-              year: Number(r.Tahun) || new Date().getFullYear(),
-              qty: Math.max(1, Number(r.Jumlah) || 1),
-              price: Math.max(0, Number(r.Harga_Satuan || r['Harga Satuan']) || 0),
-              source: String(r.Sumber_Dana || r.Sumber || 'BOS'),
-              cond: String(r.Kondisi || 'Baik'),
-              roomId: (kib === 'A' || kib === 'C') ? 'NON-KIR' : 'KIR-01',
-              photo: ''
+            const name = String(r.Nama || r['Nama Lengkap'] || '').trim();
+            if (!name) return;
+            state.gtk.push({
+              id: 'gtk-' + Date.now().toString().slice(-5) + i,
+              name,
+              nip: String(r.NIP || r.NIKKI || '-').trim(),
+              role: String(r.Jabatan || r.Tugas || 'Guru').trim(),
+              status: String(r.Status || 'PNS').trim(),
+              phone: ''
             });
           });
-          addLog('ASET', `Mengimpor ${rows.length} baris aset dari file Excel/CSV.`);
+          addLog('SYSTEM', `Mengimpor ${rows.length} data GTK dari file Excel/CSV.`);
           saveState();
           closeModal();
           render();
-          showToast(`${rows.length} data aset berhasil diimpor.`);
+          showToast('Data GTK berhasil diimpor.');
         } catch (err) {
-          showToast('Format file gagal dibaca.');
+          showToast('Format file GTK gagal dibaca.');
         }
       };
       reader.readAsArrayBuffer(file);
@@ -2899,14 +2487,22 @@
           <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
             <div class="font-extrabold text-slate-800">2. Logo &amp; Teks Kop Surat Resmi (Khusus Dokumen Cetak A4)</div>
             <div class="grid grid-cols-2 gap-2.5">
-              <div>
-                <label class="block font-bold text-slate-600 mb-1">Logo Kiri Kop (Pemprov DKI)</label>
-                <input type="file" accept="image/*" onchange="handleLogoUpload(this, 'logoLeft')" class="w-full text-[11px]" />
+              <div class="space-y-1">
+                <label class="block font-bold text-slate-600">Logo Kiri Kop (Pemprov DKI)</label>
+                <div id="prevLogoLeft" class="h-12 w-12 rounded-lg bg-white border flex items-center justify-center overflow-hidden p-1">
+                  ${s.logoLeft ? `<img src="${s.logoLeft}" class="w-full h-full object-contain" />` : '<span class="text-[10px] text-slate-400">Kosong</span>'}
+                </div>
+                <input type="file" accept="image/*" onchange="handleLogoUpload(this, 'logoLeft', 'prevLogoLeft')" class="w-full text-[11px]" />
+                <button type="button" onclick="clearKopLogo('logoLeft')" class="text-[11px] font-bold text-rose-600 hover:underline">Hapus Logo Kiri</button>
                 <input type="hidden" id="inLogoLeft" value="${esc(s.logoLeft)}" />
               </div>
-              <div>
-                <label class="block font-bold text-slate-600 mb-1">Logo Kanan Kop (Sekolah)</label>
-                <input type="file" accept="image/*" onchange="handleLogoUpload(this, 'logoRight')" class="w-full text-[11px]" />
+              <div class="space-y-1">
+                <label class="block font-bold text-slate-600">Logo Kanan Kop (Sekolah)</label>
+                <div id="prevLogoRight" class="h-12 w-12 rounded-lg bg-white border flex items-center justify-center overflow-hidden p-1">
+                  ${s.logoRight ? `<img src="${s.logoRight}" class="w-full h-full object-contain" />` : '<span class="text-[10px] text-slate-400">Kosong</span>'}
+                </div>
+                <input type="file" accept="image/*" onchange="handleLogoUpload(this, 'logoRight', 'prevLogoRight')" class="w-full text-[11px]" />
+                <button type="button" onclick="clearKopLogo('logoRight')" class="text-[11px] font-bold text-rose-600 hover:underline">Hapus Logo Kanan</button>
                 <input type="hidden" id="inLogoRight" value="${esc(s.logoRight)}" />
               </div>
             </div>
@@ -2963,203 +2559,47 @@
       showToast('Logo website direset ke inisial SM.');
     }
 
-    function openOfficialsModal() {
-      const s = state.settings;
-      openModal('Pejabat & Penandatangan Dokumen', `
-        <form onsubmit="saveOfficials(event)" class="space-y-3">
-          <div>
-            <label class="block font-bold text-slate-600 mb-1">Nama Kepala Sekolah</label>
-            <input id="oKsName" required value="${esc(s.ksName)}" class="w-full px-3 py-2 rounded-xl border border-slate-200" />
-          </div>
-          <div>
-            <label class="block font-bold text-slate-600 mb-1">NIP Kepala Sekolah</label>
-            <input id="oKsNip" required value="${esc(s.ksNip)}" class="w-full px-3 py-2 rounded-xl border border-slate-200" />
-          </div>
-          <div>
-            <label class="block font-bold text-slate-600 mb-1">Nama Pengurus Barang</label>
-            <input id="oPbName" required value="${esc(s.pbName)}" class="w-full px-3 py-2 rounded-xl border border-slate-200" />
-          </div>
-          <div>
-            <label class="block font-bold text-slate-600 mb-1">NIP Pengurus Barang</label>
-            <input id="oPbNip" required value="${esc(s.pbNip)}" class="w-full px-3 py-2 rounded-xl border border-slate-200" />
-          </div>
-          <div class="flex justify-end gap-2 pt-2">
-            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-200 font-bold">Batal</button>
-            <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold">Simpan Pejabat</button>
-          </div>
-        </form>
-      `);
-    }
-
-    function saveOfficials(e) {
-      e.preventDefault();
-      state.settings.ksName = document.getElementById('oKsName').value.trim();
-      state.settings.ksNip = document.getElementById('oKsNip').value.trim();
-      state.settings.pbName = document.getElementById('oPbName').value.trim();
-      state.settings.pbNip = document.getElementById('oPbNip').value.trim();
-      addLog('SYSTEM', 'Memperbarui data Pejabat Penandatangan.');
-      saveState();
-      closeModal();
-      showToast('Data pejabat penandatangan disimpan.');
-    }
-
-    function openAccountsModal() {
-      if (user.role !== 'superadmin') return;
-      openModal('Kelola Akun & Hak Akses', `
-        <div class="space-y-3">
-          <div class="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-            ${state.accounts.map(a => `
-              <div class="p-3 flex items-center justify-between bg-white">
-                <div>
-                  <div class="font-bold text-slate-900">${esc(a.name)}</div>
-                  <div class="text-[11px] text-slate-500">${esc(a.email)} • <span class="uppercase font-bold text-indigo-600">${esc(a.role)}</span></div>
-                </div>
-                ${state.accounts.length > 1 ? `<button onclick="deleteAccount('${a.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold">Hapus</button>` : ''}
-              </div>
-            `).join('')}
-          </div>
-          <form onsubmit="addAccount(event)" class="p-3 bg-slate-50 rounded-xl space-y-2">
-            <div class="font-extrabold text-slate-700">+ Tambah Akun Baru</div>
-            <input id="naName" required placeholder="Nama Pengguna" class="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <input id="naEmail" type="email" required placeholder="Email Sekolah" class="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <div class="grid grid-cols-2 gap-2">
-              <select id="naRole" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white">
-                <option value="operator">Operator Barang</option>
-                <option value="superadmin">Super Admin</option>
-              </select>
-              <input id="naPass" type="password" required placeholder="Kata Sandi" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            </div>
-            <button type="submit" class="w-full py-2 rounded-xl bg-indigo-600 text-white font-bold">Simpan Akun</button>
-          </form>
-        </div>
-      `);
-    }
-
-    function addAccount(e) {
-      e.preventDefault();
-      const acc = {
-        id: 'acc-' + Date.now().toString().slice(-5),
-        name: document.getElementById('naName').value.trim(),
-        email: document.getElementById('naEmail').value.trim().toLowerCase(),
-        role: document.getElementById('naRole').value,
-        passHash: sha256(document.getElementById('naPass').value.trim())
-      };
-      state.accounts.push(acc);
-      addLog('SYSTEM', `Menambahkan akun ${acc.email} (${acc.role}).`);
-      saveState();
-      openAccountsModal();
-      showToast('Akun baru ditambahkan.');
-    }
-
-    function deleteAccount(id) {
-      state.accounts = state.accounts.filter(a => a.id !== id);
-      saveState();
-      openAccountsModal();
-      showToast('Akun dihapus.');
-    }
-
-    function openCmdPalette() {
-      openModal('Pencarian Cepat Lintas Modul (⌘K)', `
-        <div class="space-y-3">
-          <input id="cmdInput" oninput="runCmdSearch(this.value)" placeholder="Ketik nama barang, ruangan KIR, atau nama pegawai GTK..." class="w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 outline-none text-sm" autofocus />
-          <div id="cmdResults" class="max-h-72 overflow-y-auto divide-y divide-slate-100"></div>
-        </div>
-      `);
-      setTimeout(() => document.getElementById('cmdInput')?.focus(), 50);
-    }
-
-    function runCmdSearch(q) {
-      const term = q.trim().toLowerCase();
-      const resEl = document.getElementById('cmdResults');
-      if (!resEl) return;
-      if (!term) {
-        resEl.innerHTML = `<div class="py-6 text-center text-slate-400">Ketik kata kunci untuk mencari aset, ruangan, atau pegawai.</div>`;
-        return;
-      }
-      const items = [];
-      state.assets.filter(a => a.name.toLowerCase().includes(term) || a.code.toLowerCase().includes(term)).slice(0, 6).forEach(a => {
-        items.push(`<div onclick="closeModal(); switchTab('aset'); assetFilter.q='${esc(a.name.toLowerCase())}'; render();" class="py-2.5 px-2 hover:bg-slate-50 cursor-pointer flex justify-between"><span><b>[ASET]</b> ${esc(a.name)}</span><span class="text-slate-400">KIB ${esc(a.kib)}</span></div>`);
-      });
-      state.kir.filter(r => r.name.toLowerCase().includes(term) || r.id.toLowerCase().includes(term)).slice(0, 4).forEach(r => {
-        items.push(`<div onclick="closeModal(); switchTab('kir');" class="py-2.5 px-2 hover:bg-slate-50 cursor-pointer flex justify-between"><span><b>[KIR]</b> ${esc(r.name)}</span><span class="text-slate-400">${esc(r.id)}</span></div>`);
-      });
-      if (user.role !== 'guest') {
-        state.gtk.filter(g => g.name.toLowerCase().includes(term)).slice(0, 4).forEach(g => {
-          items.push(`<div onclick="closeModal(); switchTab('gtk');" class="py-2.5 px-2 hover:bg-slate-50 cursor-pointer flex justify-between"><span><b>[GTK]</b> ${esc(g.name)}</span><span class="text-slate-400">${esc(g.role)}</span></div>`);
-        });
-      }
-      resEl.innerHTML = items.length ? items.join('') : `<div class="py-6 text-center text-slate-400">Tidak ditemukan hasil cocok.</div>`;
-    }
-
-    document.addEventListener('keydown', e => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        if (user) openCmdPalette();
-      }
-    });
-
-    function openAiModal() {
-      openModal('✨ Asisten Gemini AI Inventaris', `
-        <div class="space-y-3">
-          <div>
-            <label class="block font-bold text-slate-600 mb-1">Gemini API Key (Opsional — Mode Analitik Lokal Aktif Otomatis)</label>
-            <input id="aiKeyInput" type="password" value="${esc(state.settings.geminiKey || '')}" placeholder="AIzaSy..." class="w-full px-3 py-2 rounded-xl border border-slate-200" />
-          </div>
-          <div>
-            <label class="block font-bold text-slate-600 mb-1">Pertanyaan / Permintaan Analisis</label>
-            <textarea id="aiPrompt" rows="2" class="w-full px-3 py-2 rounded-xl border border-slate-200" placeholder="Contoh: Ringkas kondisi aset rusak dan rekomendasi pengadaan..."></textarea>
-          </div>
-          <button onclick="runAiDiagnostic()" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white font-bold">Jalankan Analisis</button>
-          <div id="aiOutput" class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed whitespace-pre-line hidden"></div>
-        </div>
-      `);
-    }
-
-    async function runAiDiagnostic() {
-      const key = document.getElementById('aiKeyInput').value.trim();
-      const prompt = document.getElementById('aiPrompt').value.trim() || 'Berikan ringkasan audit inventaris aset sekolah saat ini.';
-      state.settings.geminiKey = key;
-      saveState(true);
-
-      const out = document.getElementById('aiOutput');
-      out.classList.remove('hidden');
-      out.textContent = '⏳ Menganalisis database inventaris SMPN 156...';
-
-      const damaged = state.assets.filter(a => a.cond !== 'Baik');
-      const lowBhp = state.bhp.filter(b => Number(b.stock) <= Number(b.minStock));
-      const activeLoans = state.loans.filter(l => l.status === 'Dipinjam');
-
-      if (!key) {
-        out.textContent =
-          `📊 RINGKASAN DIAGNOSTIK LOKAL SI MASE 156:\n` +
-          `• Total Register Aset: ${state.assets.length} item (${state.assets.reduce((s, a) => s + (Number(a.qty) || 1), 0)} unit).\n` +
-          `• Aset Perlu Pemeliharaan: ${damaged.length} register (${damaged.map(d => d.name).join(', ') || 'Nihil'}).\n` +
-          `• Peminjaman Aktif: ${activeLoans.length} transaksi BAST sedang berjalan.\n` +
-          `• Peringatan Stok BHP Menipis: ${lowBhp.length} item (${lowBhp.map(b => b.name).join(', ') || 'Semua aman'}).\n\n` +
-          `Rekomendasi: Prioritaskan perbaikan aset berstatus Rusak Ringan dan lakukan pengadaan ulang BHP yang mencapai batas stok minimal.`;
-        return;
-      }
-
-      try {
-        const context = `Data SMPN 156: ${state.assets.length} aset, ${damaged.length} rusak, ${activeLoans.length} pinjaman aktif, ${lowBhp.length} BHP menipis. Pertanyaan: ${prompt}`;
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(key)}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts: [{ text: context }] }] })
-        });
-        const data = await res.json();
-        out.textContent = data?.candidates?.[0]?.content?.parts?.[0]?.text || 'Tidak ada respons dari Gemini API.';
-      } catch (err) {
-        out.textContent = 'Gagal terhubung ke Gemini API. Periksa koneksi atau API Key Anda.';
+    function clearKopLogo(side) {
+      if (side === 'logoLeft') {
+        const inp = document.getElementById('inLogoLeft');
+        const prev = document.getElementById('prevLogoLeft');
+        if (inp) inp.value = '';
+        if (prev) prev.innerHTML = '<span class="text-[10px] text-slate-400">Kosong</span>';
+      } else {
+        const inp = document.getElementById('inLogoRight');
+        const prev = document.getElementById('prevLogoRight');
+        if (inp) inp.value = '';
+        if (prev) prev.innerHTML = '<span class="text-[10px] text-slate-400">Kosong</span>';
       }
     }
 
     // =========================================================================
     // CLOUD GOOGLE APPS SCRIPT (GAS) & GOOGLE DRIVE
     // =========================================================================
-    const GAS_TEMPLATE_CODE = `function doGet(e) {
+    const GAS_TEMPLATE_CODE = `function getDbFile_(folderId) {
+  var fileName = 'SIMASE_156_DATABASE.json';
+  var folder = null;
+  if (folderId) {
+    try { folder = DriveApp.getFolderById(folderId); } catch (e) { folder = null; }
+  }
+  var files = folder ? folder.getFilesByName(fileName) : DriveApp.getFilesByName(fileName);
+  if (files.hasNext()) return files.next();
+  var content = '{}';
+  return folder ? folder.createFile(fileName, content, MimeType.PLAIN_TEXT) : DriveApp.createFile(fileName, content, MimeType.PLAIN_TEXT);
+}
+
+function doGet(e) {
   var props = PropertiesService.getScriptProperties();
-  var raw = props.getProperty('SIMASE_156_DB') || '{}';
+  var mode = props.getProperty('SIMASE_156_MODE') || 'PROPS';
+  var raw = '{}';
+  if (mode === 'DRIVE') {
+    var fileId = props.getProperty('SIMASE_156_FILE_ID');
+    if (fileId) {
+      try { raw = DriveApp.getFileById(fileId).getBlob().getDataAsString(); } catch (err) { raw = '{}'; }
+    }
+  } else {
+    raw = props.getProperty('SIMASE_156_DB') || '{}';
+  }
   return ContentService.createTextOutput(raw).setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -3167,8 +2607,18 @@ function doPost(e) {
   try {
     var body = e.postData && e.postData.contents ? e.postData.contents : '{}';
     var parsed = JSON.parse(body);
+    var jsonStr = JSON.stringify(parsed);
     var props = PropertiesService.getScriptProperties();
-    props.setProperty('SIMASE_156_DB', JSON.stringify(parsed));
+    var folderId = (parsed.settings && parsed.settings.driveFolderId) ? parsed.settings.driveFolderId : '';
+    if (jsonStr.length < 400000 && !folderId) {
+      props.setProperty('SIMASE_156_DB', jsonStr);
+      props.setProperty('SIMASE_156_MODE', 'PROPS');
+    } else {
+      var file = getDbFile_(folderId);
+      file.setContent(jsonStr);
+      props.setProperty('SIMASE_156_FILE_ID', file.getId());
+      props.setProperty('SIMASE_156_MODE', 'DRIVE');
+    }
     return ContentService.createTextOutput(JSON.stringify({ ok: true, time: new Date().toISOString() }))
       .setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
@@ -3414,8 +2864,26 @@ function doPost(e) {
       document.getElementById('modalOverlay').classList.add('hidden');
     }
 
-    window.addEventListener('online', () => document.getElementById('offlineBanner')?.classList.add('hidden'));
-    window.addEventListener('offline', () => document.getElementById('offlineBanner')?.classList.remove('hidden'));
+    window.addEventListener('online', () => {
+      document.getElementById('offlineBanner')?.classList.add('hidden');
+      if (state.settings.gasUrl && state.settings.autoSyncGas) {
+        if (isDirtyCloud) {
+          isDirtyCloud = false;
+          pushGas(true);
+        } else {
+          pullGas(true);
+        }
+      }
+    });
+    window.addEventListener('offline', () => {
+      document.getElementById('offlineBanner')?.classList.remove('hidden');
+      setSyncBadge('⚠️ Mode Offline', 'text-amber-600');
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && state.settings.gasUrl && state.settings.autoSyncGas && navigator.onLine && !isDirtyCloud && !isSyncingNow) {
+        pullGas(true);
+      }
+    });
 
     async function init() {
       try {
