@@ -591,7 +591,7 @@
           </select>
           <select onchange="fFund=this.value;render()" class="px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white">
             <option value="">Semua Sumber</option>
-            ${['BOS','BOP','Kapitalisasi BOS','Kapitalisasi BOP','HIBAH'].map(f => `<option ${fFund===f?'selected':''}>${f}</option>`).join('')}
+            ${['BOS','BOP','Kapitalisasi BOS','Kapitalisasi BOP','HIBAH','PEMPROV DKI'].map(f => `<option ${fFund===f?'selected':''}>${f}</option>`).join('')}
           </select>
           <select onchange="fCond=this.value;render()" class="px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white">
             <option value="">Semua Kondisi</option>
@@ -666,7 +666,7 @@
             <div><label class="font-bold text-slate-600">Harga Satuan (Rp)</label><input id="f_price" type="number" min="0" value="${a.price}" class="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200"/></div>
             <div><label class="font-bold text-slate-600">Sumber Dana</label>
               <select id="f_fund" class="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200">
-                ${['BOS','BOP','Kapitalisasi BOS','Kapitalisasi BOP','HIBAH'].map(f=>`<option ${a.fund===f?'selected':''}>${f}</option>`).join('')}
+                ${['BOS','BOP','Kapitalisasi BOS','Kapitalisasi BOP','HIBAH','PEMPROV DKI'].map(f=>`<option ${a.fund===f?'selected':''}>${f}</option>`).join('')}
               </select></div>
           </div>
           <div class="grid grid-cols-2 gap-2.5">
@@ -1329,7 +1329,7 @@
         options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }
       });
 
-      const funds = ['BOS', 'BOP', 'Kapitalisasi BOS', 'Kapitalisasi BOP', 'HIBAH'];
+      const funds = ['BOS', 'BOP', 'Kapitalisasi BOS', 'Kapitalisasi BOP', 'HIBAH', 'PEMPROV DKI'];
       const fData = funds.map(f => state.assets.filter(a => a.fund === f).reduce((s, a) => s + (user.role === 'guest' ? Number(a.qty || 0) : (Number(a.qty || 0) * Number(a.price || 0)) / 1e6), 0));
       cFundInst = new Chart(c2, {
         type: 'bar',
