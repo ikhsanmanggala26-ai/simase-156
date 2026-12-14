@@ -20,7 +20,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js'"></script>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 
   <style>
@@ -177,6 +177,11 @@
     </div>
   </div>
 
+  <!-- 3B. HALAMAN / OVERLAY HASIL SCAN QR HP & TABLET -->
+  <div id="qrScanView" class="no-print hidden fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm overflow-y-auto p-3 sm:p-6 flex items-start sm:items-center justify-center">
+    <div id="qrScanCardBox" class="w-full max-w-lg bg-white rounded-3xl shadow-2xl overflow-hidden my-auto"></div>
+  </div>
+
   <!-- 4. AREA CETAK RESMI (A4 & QR TJ-103) -->
   <div id="printArea" class="print-only"></div>
 
@@ -187,7 +192,7 @@
     // =========================================================================
     // KONFIGURASI CLOUD GAS OTOMATIS (TEMPEL URL WEB APP GAS DI SINI)
     // =========================================================================
-    const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbwOcAcol7cbnLZ236e7TWQa1rSBZpoeO4edurtzyYbcnxETg7iUYMZI7XsPMIWvNUsfPg/exec';       // Contoh: 'https://script.google.com/macros/s/AKfycb.../exec'
+    const DEFAULT_GAS_URL = '';       // Contoh: 'https://script.google.com/macros/s/AKfycb.../exec'
     const AUTO_PULL_ON_START = true;  // Otomatis tarik data terbaru saat dibuka di perangkat lain
 
     const STORAGE_KEY = 'SIMASE_156_LITE_V2';
@@ -744,17 +749,24 @@
 
     function showAssetQr(id) {
       const a = state.assets.find(x => x.id === id); if (!a) return;
+      const qrUrl = buildAssetQrUrl(a);
+      const qrImg = generateQrDataUrl(qrUrl, 200);
       openModal('Label QR Aset', `
         <div class="text-center space-y-3">
-          <canvas id="qrSingleCanvas" class="mx-auto border rounded-xl p-2 bg-white"></canvas>
+          <div class="inline-block border rounded-2xl p-3 bg-white shadow-sm">
+            ${qrImg ? `<img src="${qrImg}" alt="QR ${esc(a.name)}" class="w-44 h-44 mx-auto block"/>` : '<p class="text-rose-600 font-bold py-10">Gagal memuat generator QR.</p>'}
+          </div>
           <div>
             <p class="font-extrabold text-sm text-slate-900">${esc(a.name)}</p>
             <p class="font-mono text-xs text-slate-500">${esc(a.kib)} • ${esc(a.code)} • Reg ${esc(a.reg)}</p>
             <p class="text-[11px] text-slate-400">${esc(roomLabel(a.roomId))}</p>
+            <p class="text-[10px] text-indigo-600 font-semibold mt-1">Scan QR ini dengan kamera HP/Tablet untuk melihat seluruh detail barang</p>
           </div>
-          <button onclick="printQrSheet('${a.id}')" class="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold">🖨️ Cetak Label</button>
+          <div class="flex flex-wrap justify-center gap-2">
+            <button type="button" onclick="closeModal();showScannedAssetCard(buildAssetSnapshot(a), false)" class="px-3.5 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 font-bold">👁️ Pratinjau Hasil Scan</button>
+            <button type="button" onclick="printQrSheet('${a.id}')" class="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold">🖨️ Cetak Label</button>
+          </div>
         </div>`);
-      setTimeout(() => QRCode.toCanvas(document.getElementById('qrSingleCanvas'), `SIMASE156|${a.code}|${a.reg}|${a.name}`, { width: 180 }), 50);
     }
 
     // =========================================================================
@@ -1716,8 +1728,9 @@
 
     async function printQrSheet(singleId = '') {
       const items = singleId ? state.assets.filter(a => a.id === singleId) : state.assets;
-      const cards = await Promise.all(items.map(async a => {
-        const url = await QRCode.toDataURL(`SIMASE156|${a.code}|${a.reg}|${a.name}`, { width: 110, margin: 1 });
+      if (!items.length) return toast('Tidak ada data aset untuk dicetak QR.');
+      const cards = items.map(a => {
+        const url = generateQrDataUrl(buildAssetQrUrl(a), 140);
         const logo = state.settings.kop.logoL || state.settings.appLogo;
         return `<div class="tj103-card">
           <img src="${url}" style="width:24mm;height:24mm;flex-shrink:0;"/>
@@ -1730,7 +1743,7 @@
             <div style="font-size:6.5pt;">Reg: ${esc(a.reg)} • Th.${esc(a.year)}</div>
           </div>
         </div>`;
-      }));
+      });
       doPrint(`<div class="tj103-grid">${cards.join('')}</div>`);
     }
 
@@ -2007,10 +2020,223 @@ function doPost(e) {
 
     function stopQr() { if (qrInst) { qrInst.stop().catch(() => {}); qrInst = null; } }
 
+    function toBase64Url(str) {
+      return btoa(unescape(encodeURIComponent(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function fromBase64Url(b64url) {
+      let b64 = String(b64url || '').replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      return decodeURIComponent(escape(atob(b64)));
+    }
+
+    function generateQrDataUrl(text, size = 180) {
+      try {
+        if (typeof window.qrcode !== 'function') return '';
+        const qr = window.qrcode(0, 'M');
+        qr.addData(text, 'Byte');
+        qr.make();
+        const count = qr.getModuleCount();
+        const margin = 2;
+        const total = count + margin * 2;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, size, size);
+        ctx.fillStyle = '#0f172a';
+        const cell = size / total;
+        for (let r = 0; r < count; r++) {
+          for (let c = 0; c < count; c++) {
+            if (qr.isDark(r, c)) {
+              ctx.fillRect(Math.floor((c + margin) * cell), Math.floor((r + margin) * cell), Math.ceil(cell), Math.ceil(cell));
+            }
+          }
+        }
+        return canvas.toDataURL('image/png');
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function buildAssetSnapshot(a) {
+      const st = getAssetLoanStats(a);
+      const room = state.rooms.find(r => r.id === a.roomId);
+      const activeLoans = state.loans.filter(l => l.assetId === a.id && l.status === 'Dipinjam');
+      return {
+        id: a.id,
+        kib: a.kib,
+        code: a.code,
+        reg: a.reg,
+        name: a.name,
+        brand: a.brand || '-',
+        year: a.year || '-',
+        qty: st.total,
+        avail: st.avail,
+        borrowed: st.borrowed,
+        fund: a.fund || '-',
+        cond: a.cond || 'Baik',
+        room: roomLabel(a.roomId),
+        pj: room ? (room.pj || '-') : (state.settings?.officials?.pengurus || '-'),
+        price: Number(a.price) || 0,
+        status: st.avail === 0 ? 'Dipinjam' : (st.borrowed > 0 ? `${st.avail} Tersedia, ${st.borrowed} Dipinjam` : 'Tersedia'),
+        photo: a.photo || '',
+        loans: activeLoans.map(l => ({ gtk: l.gtkName, qty: l.qty || 1, date: l.dateBorrow, purpose: l.purpose, bast: l.noBast })),
+        school: state.settings?.schoolName || 'SMP Negeri 156 Jakarta'
+      };
+    }
+
+    function buildAssetQrUrl(a) {
+      const st = getAssetLoanStats(a);
+      const room = state.rooms.find(r => r.id === a.roomId);
+      const compact = {
+        i: a.id, k: a.kib, c: a.code, r: a.reg, n: a.name,
+        b: a.brand || '-', y: String(a.year || '-'), q: st.total,
+        av: st.avail, br: st.borrowed, f: a.fund || '-', d: a.cond || 'Baik',
+        l: roomLabel(a.roomId), pj: room ? (room.pj || '-') : '-',
+        p: Number(a.price) || 0,
+        sc: state.settings?.schoolName || 'SMP Negeri 156 Jakarta'
+      };
+      const base = location.protocol.startsWith('http')
+        ? (location.origin + location.pathname)
+        : 'https://simase-156.vercel.app/';
+      return `${base}?qr=${toBase64Url(JSON.stringify(compact))}`;
+    }
+
+    function decodeQrPayload(rawText) {
+      const txt = String(rawText || '').trim();
+      if (!txt) return null;
+
+      // 1. Cek format URL ?qr=... atau #qr=...
+      let token = '';
+      try {
+        if (txt.includes('qr=')) {
+          const u = new URL(txt.startsWith('http') ? txt : ('https://dummy.local/' + txt.replace(/^[?#]/, '?')));
+          token = u.searchParams.get('qr') || '';
+        }
+      } catch (e) {}
+      if (!token && !txt.includes('|') && txt.length > 24 && /^[A-Za-z0-9\-_]+$/.test(txt)) {
+        token = txt;
+      }
+
+      if (token) {
+        try {
+          const obj = JSON.parse(fromBase64Url(token));
+          const live = state.assets.find(x => x.id === obj.i || (x.code === obj.c && x.reg === obj.r));
+          if (live) return buildAssetSnapshot(live);
+          const qty = Number(obj.q) || 1;
+          const avail = obj.av !== undefined ? Number(obj.av) : qty;
+          const borrowed = obj.br !== undefined ? Number(obj.br) : Math.max(0, qty - avail);
+          return {
+            id: obj.i || '', kib: obj.k || '-', code: obj.c || '-', reg: obj.r || '-',
+            name: obj.n || 'Aset Terdaftar', brand: obj.b || '-', year: obj.y || '-',
+            qty, avail, borrowed, fund: obj.f || '-', cond: obj.d || 'Baik',
+            room: obj.l || '-', pj: obj.pj || '-', price: Number(obj.p) || 0,
+            status: avail === 0 ? 'Dipinjam' : (borrowed > 0 ? `${avail} Tersedia, ${borrowed} Dipinjam` : 'Tersedia'),
+            photo: '', loans: [], school: obj.sc || 'SMP Negeri 156 Jakarta'
+          };
+        } catch (e) {}
+      }
+
+      // 2. Cek format lama SIMASE156|code|reg|name atau pencarian kode/nama langsung
+      const parts = txt.split('|');
+      const key = parts[0] === 'SIMASE156' ? (parts[1] || '') : txt;
+      const regKey = parts[0] === 'SIMASE156' ? (parts[2] || '') : '';
+      const found = state.assets.find(a => (a.code === key && (!regKey || a.reg === regKey)) || a.code.toLowerCase() === key.toLowerCase() || a.id === key);
+      if (found) return buildAssetSnapshot(found);
+      return null;
+    }
+
+    function showScannedAssetCard(data, isStandalone = false) {
+      if (!data) return;
+      const totalVal = (Number(data.qty) || 1) * (Number(data.price) || 0);
+      const rpPub = n => 'Rp ' + (Number(n) || 0).toLocaleString('id-ID');
+      const condBadge = data.cond === 'Baik'
+        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+        : data.cond === 'Kurang Baik'
+          ? 'bg-amber-100 text-amber-800 border-amber-200'
+          : 'bg-rose-100 text-rose-800 border-rose-200';
+      const statBadge = data.avail === 0
+        ? 'bg-purple-100 text-purple-800 border-purple-200'
+        : 'bg-sky-100 text-sky-800 border-sky-200';
+
+      const box = document.getElementById('qrScanCardBox');
+      box.innerHTML = `
+        <div class="bg-gradient-to-r from-indigo-700 via-indigo-600 to-blue-600 text-white p-5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="px-2.5 py-1 rounded-full bg-white/15 text-[10px] font-extrabold tracking-wider uppercase">Kartu Identitas Aset Digital</span>
+            ${!isStandalone ? `<button onclick="closeQrScanView()" class="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center font-bold">✕</button>` : ''}
+          </div>
+          <h2 class="text-lg sm:text-xl font-extrabold mt-3 leading-snug">${esc(data.name)}</h2>
+          <p class="text-xs text-indigo-100 mt-1">${esc(data.school)} • ${esc(data.kib)}</p>
+        </div>
+
+        <div class="p-5 space-y-4 text-xs">
+          ${data.photo ? `
+            <div class="rounded-2xl overflow-hidden border border-slate-200 bg-slate-50">
+              <img src="${data.photo}" alt="${esc(data.name)}" class="w-full max-h-56 object-contain mx-auto"/>
+            </div>` : ''}
+
+          <div class="flex flex-wrap gap-2">
+            <span class="px-3 py-1 rounded-full border font-extrabold text-[11px] ${condBadge}">Kondisi: ${esc(data.cond)}</span>
+            <span class="px-3 py-1 rounded-full border font-extrabold text-[11px] ${statBadge}">Status: ${esc(data.status)}</span>
+            <span class="px-3 py-1 rounded-full border border-slate-200 bg-slate-100 text-slate-700 font-extrabold text-[11px]">Sumber: ${esc(data.fund)}</span>
+          </div>
+
+          <div class="rounded-2xl border border-slate-200 divide-y divide-slate-100 overflow-hidden bg-slate-50/50">
+            <div class="px-3.5 py-2.5 flex justify-between gap-3"><span class="text-slate-500">Golongan KIB</span><span class="font-extrabold text-slate-900 text-right">${esc(data.kib)}</span></div>
+            <div class="px-3.5 py-2.5 flex justify-between gap-3"><span class="text-slate-500">Kode Barang</span><span class="font-mono font-bold text-indigo-700 text-right">${esc(data.code)}</span></div>
+            <div class="px-3.5 py-2.5 flex justify-between gap-3"><span class="text-slate-500">Nomor Register</span><span class="font-mono font-bold text-slate-900 text-right">${esc(data.reg)}</span></div>
+            <div class="px-3.5 py-2.5 flex justify-between gap-3"><span class="text-slate-500">Merek / Tipe</span><span class="font-bold text-slate-900 text-right">${esc(data.brand)}</span></div>
+            <div class="px-3.5 py-2.5 flex justify-between gap-3"><span class="text-slate-500">Tahun Perolehan</span><span class="font-bold text-slate-900 text-right">${esc(data.year)}</span></div>
+            <div class="px-3.5 py-2.5 flex justify-between gap-3"><span class="text-slate-500">Jumlah Unit</span><span class="font-extrabold text-slate-900 text-right">${data.qty} Unit (${data.avail} Tersedia, ${data.borrowed} Dipinjam)</span></div>
+            <div class="px-3.5 py-2.5 flex justify-between gap-3"><span class="text-slate-500">Lokasi Penempatan</span><span class="font-bold text-slate-900 text-right">${esc(data.room)}</span></div>
+            <div class="px-3.5 py-2.5 flex justify-between gap-3"><span class="text-slate-500">Penanggung Jawab</span><span class="font-bold text-slate-900 text-right">${esc(data.pj)}</span></div>
+            <div class="px-3.5 py-2.5 flex justify-between gap-3"><span class="text-slate-500">Sumber Dana</span><span class="font-bold text-slate-900 text-right">${esc(data.fund)}</span></div>
+            <div class="px-3.5 py-2.5 flex justify-between gap-3"><span class="text-slate-500">Harga Satuan</span><span class="font-bold text-slate-900 text-right">${rpPub(data.price)}</span></div>
+            <div class="px-3.5 py-2.5 flex justify-between gap-3 bg-indigo-50/60"><span class="font-bold text-indigo-900">Total Nilai Perolehan</span><span class="font-extrabold text-indigo-700 text-right">${rpPub(totalVal)}</span></div>
+          </div>
+
+          ${data.loans && data.loans.length ? `
+            <div class="rounded-2xl border border-amber-200 bg-amber-50 p-3 space-y-1.5">
+              <p class="font-extrabold text-amber-900">Sedang Dipinjam:</p>
+              ${data.loans.map(l => `<div class="text-[11px] text-amber-800">• <b>${esc(l.gtk)}</b> (${l.qty} unit) — ${esc(l.purpose)} <span class="font-mono">[${esc(l.bast)}]</span></div>`).join('')}
+            </div>` : ''}
+
+          <div class="flex flex-wrap gap-2 pt-1">
+            ${isStandalone ? `
+              <button onclick="closeQrScanView(true)" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs shadow-md">Masuk ke Sistem SI MASE 156</button>
+            ` : `
+              ${canEdit() && data.id ? `<button onclick="closeQrScanView();openAssetForm('${data.id}')" class="flex-1 py-2.5 rounded-xl bg-indigo-600 text-white font-bold">Edit Aset</button>` : ''}
+              <button onclick="closeQrScanView()" class="flex-1 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 font-bold text-slate-700">Tutup</button>
+            `}
+          </div>
+        </div>`;
+      document.getElementById('qrScanView').classList.remove('hidden');
+    }
+
+    function closeQrScanView(clearQuery = false) {
+      document.getElementById('qrScanView').classList.add('hidden');
+      if (clearQuery && location.protocol.startsWith('http')) {
+        history.replaceState({}, '', location.pathname);
+      }
+    }
+
     function findByQr(txt) {
-      const q = String(txt || '').split('|')[1] || String(txt || '').trim();
       closeModal();
-      fSearch = q; switchTab('aset');
+      const parsed = decodeQrPayload(txt);
+      if (parsed) {
+        if (parsed.code && parsed.code !== '-') {
+          fSearch = parsed.code;
+          if (user) switchTab('aset');
+        }
+        showScannedAssetCard(parsed, false);
+        return;
+      }
+      const q = String(txt || '').split('|')[1] || String(txt || '').trim();
+      fSearch = q;
+      if (user) switchTab('aset');
       toast('Mencari aset: ' + q);
     }
 
@@ -2192,6 +2418,14 @@ function doPost(e) {
       setLoginRole('operator');
       applyTopLogo();
       initPwa();
+
+      const params = new URLSearchParams(location.search);
+      const qrParam = params.get('qr') || (location.hash.startsWith('#qr=') ? location.hash.slice(4) : '');
+      if (qrParam) {
+        const scanned = decodeQrPayload(qrParam);
+        if (scanned) showScannedAssetCard(scanned, true);
+      }
+
       if (AUTO_PULL_ON_START && state.settings.gasUrl && navigator.onLine) {
         gasSync('pull', true);
       }
